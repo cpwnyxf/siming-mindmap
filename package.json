@@ -1,0 +1,61 @@
+{
+  "name": "siming-mindmap",
+  "version": "1.0.0",
+  "description": "思明 — 本地优先、零外联、可审计的 Mac 思维导图桌面应用",
+  "main": "dist-electron/main.js",
+  "license": "MIT",
+  "scripts": {
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:web": "cd web && NODE_OPTIONS=--openssl-legacy-provider npx vue-cli-service build",
+    "build": "npm run build:electron && npm run build:web",
+    "start": "npm run build:electron && electron .",
+    "pack:mac": "npm run build:electron && electron-builder --mac --arm64"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.8.0"
+  },
+  "build": {
+    "appId": "com.siming.mindmap",
+    "productName": "思明",
+    "copyright": "Copyright © 2026 Siming MindMap (MIT Core: wanglin2/mind-map)",
+    "directories": {
+      "output": "../release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist-electron/**/*",
+      "dist/**/*",
+      "desktop-ui/**/*",
+      "index.html",
+      "LICENSE",
+      "package.json"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "smm",
+        "name": "思明思维导图文件",
+        "role": "Editor"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64"]
+        }
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null
+    },
+    "dmg": {
+      "title": "思明 ${version}",
+      "artifactName": "思明-${version}-arm64.dmg"
+    }
+  }
+}

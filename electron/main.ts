@@ -1,0 +1,311 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
+import path from 'node:path'
+import { runAiPreview, type AiRequestInput } from './services/aiService'
+import { detectCloudDrives, listSmmInDir, syncCloudFolderNow } from './services/cloudDriveService'
+import {
+  addRecentFile,
+  clearRecentFiles,
+  createDefaultMindMapData,
+  getRecentFiles,
+  readSmmFile,
+  removeRecentFile,
+  revealInFinder,
+  saveSmmFile,
+  showOpenSmmDialog,
+  showSaveSmmDialog,
+  showSelectFolderDialog
+} from './services/fileService'
+import {
+  deleteHistorySnapshot,
+  listHistorySnapshots,
+  openHistoryDir,
+  readHistorySnapshot,
+  saveHistorySnapshot
+} from './services/historyService'
+import { getNetworkAuditSnapshot, installRendererNetworkGuard } from './services/securityGuard'
+import { getSettings, updateSettings } from './services/settingsService'
+import { syncWebDavNow, testWebDavConnection } from './services/webdavService'
+
+app.setName('思明')
+
+let mainWindow: BrowserWindow | null = null
+let pendingOpenFilePath: string | null = null
+let isDocumentDirty = false
+
+function sendMenuCommand(command: string, arg?: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('menu:command', command, arg)
+  }
+}
+
+function buildAppMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '思明',
+      submenu: [
+        { role: 'about', label: '关于 思明' },
+        { type: 'separator' },
+        {
+          label: 'AI 与 WebDAV 设置...',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => sendMenuCommand('openSettings')
+        },
+        {
+          label: '查看零外联安全状态',
+          click: () => sendMenuCommand('openSecurityAudit')
+        },
+        { type: 'separator' },
+        { role: 'hide', label: '隐藏 思明' },
+        { role: 'hideOthers', label: '隐藏其他' },
+        { role: 'unhide', label: '全部显示' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出 思明' }
+      ]
+    },
+    {
+      label: '文件',
+      submenu: [
+        { label: '新建导图', accelerator: 'CmdOrCtrl+N', click: () => sendMenuCommand('new') },
+        { label: '打开 .smm 文件...', accelerator: 'CmdOrCtrl+O', click: () => sendMenuCommand('open') },
+        { label: '最近文件', click: () => sendMenuCommand('openRecent') },
+        { type: 'separator' },
+        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => sendMenuCommand('save') },
+        { label: '另存为...', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendMenuCommand('saveAs') },
+        { type: 'separator' },
+        { label: '历史版本与恢复', click: () => sendMenuCommand('openHistory') },
+        { label: '导入（XMind / Markdown）', click: () => sendMenuCommand('import') },
+        { label: '导出（PNG / SVG / PDF / XMind / MD）', click: () => sendMenuCommand('export') },
+        { type: 'separator' },
+        { role: 'close', label: '关闭窗口' }
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' }
+      ]
+    },
+    {
+      label: '工具',
+      submenu: [
+        { label: 'AI 助手（默认关闭）', click: () => sendMenuCommand('openAi') },
+        { label: 'WebDAV 同步（默认关闭）', click: () => sendMenuCommand('openWebDav') },
+        { type: 'separator' },
+        { role: 'toggleDevTools', label: '开发者工具' }
+      ]
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'zoom', label: '缩放' },
+        { role: 'togglefullscreen', label: '全屏' }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function createMainWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 620,
+    title: '思明 - 未命名',
+    backgroundColor: '#f8fafc',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true
+    }
+  })
+
+  // Deny any popup windows or external navigations from renderer
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://')) {
+      event.preventDefault()
+    }
+  })
+
+  mainWindow.on('close', event => {
+    if (isDocumentDirty && mainWindow) {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'question',
+        buttons: ['取消', '不保存直接关闭'],
+        defaultId: 0,
+        cancelId: 0,
+        title: '有未保存的改动',
+        message: '当前思维导图有未保存的修改，确定要关闭吗？'
+      })
+      if (choice === 0) {
+        event.preventDefault()
+      }
+    }
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  const indexPath = path.join(__dirname, '..', 'index.html')
+  mainWindow.loadFile(indexPath)
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('doc:getInitial', () => {
+    if (pendingOpenFilePath) {
+      const p = pendingOpenFilePath
+      pendingOpenFilePath = null
+      const res = readSmmFile(p)
+      if (res.ok) return res
+    }
+    return {
+      ok: true,
+      filePath: null,
+      name: '未命名',
+      data: createDefaultMindMapData()
+    }
+  })
+
+  ipcMain.handle('doc:new', () => ({
+    ok: true,
+    filePath: null,
+    name: '未命名',
+    data: createDefaultMindMapData()
+  }))
+
+  ipcMain.handle('doc:openDialog', async () => {
+    const filePath = await showOpenSmmDialog(mainWindow)
+    if (!filePath) return { ok: false, canceled: true }
+    const res = readSmmFile(filePath)
+    if (res.ok) {
+      addRecentFile(filePath)
+    }
+    return res
+  })
+
+  ipcMain.handle('doc:openPath', (_event, filePath: string) => {
+    const res = readSmmFile(filePath)
+    if (res.ok) {
+      addRecentFile(filePath)
+    }
+    return res
+  })
+
+  ipcMain.handle(
+    'doc:save',
+    async (
+      _event,
+      payload: { filePath?: string | null; data: Record<string, unknown>; defaultName?: string }
+    ) => {
+      let targetPath = payload.filePath || null
+      if (!targetPath) {
+        targetPath = await showSaveSmmDialog(mainWindow, payload.defaultName || '未命名')
+        if (!targetPath) return { ok: false, canceled: true }
+      }
+      const res = saveSmmFile(targetPath, payload.data)
+      if (res.ok) {
+        saveHistorySnapshot(targetPath, payload.data, 'save')
+      }
+      return res
+    }
+  )
+
+  ipcMain.handle(
+    'doc:saveAs',
+    async (_event, payload: { data: Record<string, unknown>; defaultName?: string }) => {
+      const targetPath = await showSaveSmmDialog(mainWindow, payload.defaultName || '未命名')
+      if (!targetPath) return { ok: false, canceled: true }
+      const res = saveSmmFile(targetPath, payload.data)
+      if (res.ok) {
+        saveHistorySnapshot(targetPath, payload.data, 'saveas')
+      }
+      return res
+    }
+  )
+
+  ipcMain.handle('doc:reveal', (_event, filePath: string) => revealInFinder(filePath))
+
+  ipcMain.on('doc:setDirty', (_event, payload: { dirty: boolean; title: string }) => {
+    isDocumentDirty = Boolean(payload.dirty)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setDocumentEdited(isDocumentDirty)
+      mainWindow.setTitle(payload.title || '思明')
+    }
+  })
+
+  // Recent
+  ipcMain.handle('recent:list', () => getRecentFiles())
+  ipcMain.handle('recent:remove', (_e, filePath: string) => removeRecentFile(filePath))
+  ipcMain.handle('recent:clear', () => clearRecentFiles())
+
+  // History
+  ipcMain.handle(
+    'history:save',
+    (_e, payload: { docKey: string; data: Record<string, unknown>; reason?: string }) =>
+      saveHistorySnapshot(payload.docKey, payload.data, payload.reason || 'auto')
+  )
+  ipcMain.handle('history:list', (_e, docKey: string) => listHistorySnapshots(docKey))
+  ipcMain.handle('history:read', (_e, snapshotPath: string) => readHistorySnapshot(snapshotPath))
+  ipcMain.handle('history:delete', (_e, snapshotPath: string) => deleteHistorySnapshot(snapshotPath))
+  ipcMain.handle('history:openDir', (_e, docKey: string) => openHistoryDir(docKey))
+
+  // Settings & dialogs
+  ipcMain.handle('settings:get', () => getSettings())
+  ipcMain.handle('settings:update', (_e, patch: Record<string, unknown>) => updateSettings(patch))
+  ipcMain.handle('dialog:selectFolder', () => showSelectFolderDialog(mainWindow))
+
+  // AI
+  ipcMain.handle('ai:preview', (_e, payload: AiRequestInput) => runAiPreview(payload))
+
+  // Cloud Drive (iCloud / Google Drive / OneDrive / Dropbox)
+  ipcMain.handle('cloud:detect', () => detectCloudDrives())
+  ipcMain.handle('cloud:list', (_e, dirPath: string) => listSmmInDir(dirPath))
+  ipcMain.handle('cloud:sync', () => syncCloudFolderNow())
+
+  // WebDAV (optional)
+  ipcMain.handle('webdav:test', () => testWebDavConnection())
+  ipcMain.handle('webdav:sync', () => syncWebDavNow())
+
+  // Security Audit
+  ipcMain.handle('security:audit', () => getNetworkAuditSnapshot())
+}
+
+// macOS file association: double-clicking a .smm file
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    sendMenuCommand('openFilePath', filePath)
+  } else {
+    pendingOpenFilePath = filePath
+  }
+})
+
+app.whenReady().then(() => {
+  installRendererNetworkGuard()
+  registerIpcHandlers()
+  buildAppMenu()
+  createMainWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createMainWindow()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})

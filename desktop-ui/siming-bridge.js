@@ -1,0 +1,889 @@
+/* 思明（Siming）桌面端桥接与交互层 — 零外联、原子保存、未知字段无损保留 */
+;(function () {
+  const api = window.simingAPI
+  if (!api) return
+
+  const KNOWN_TOP_KEYS = new Set(['root', 'layout', 'theme', 'view', 'config'])
+
+  const state = {
+    filePath: null,
+    docName: '未命名',
+    dirty: false,
+    mindMap: null,
+    mindMapData: null,
+    originalExtras: {},
+    mindMapConfig: {},
+    localConfig: null,
+    lang: 'zh',
+    settings: null,
+    autoSaveTimer: null,
+    lastHistoryAt: 0
+  }
+
+  function showToast(msg, ms = 2600) {
+    const existing = document.querySelector('.sm-toast')
+    if (existing) existing.remove()
+    const el = document.createElement('div')
+    el.className = 'sm-toast'
+    el.textContent = msg
+    document.body.appendChild(el)
+    setTimeout(() => el.remove(), ms)
+  }
+
+  function extractExtras(raw) {
+    const extras = {}
+    if (raw && typeof raw === 'object') {
+      for (const k of Object.keys(raw)) {
+        if (!KNOWN_TOP_KEYS.has(k)) {
+          extras[k] = raw[k]
+        }
+      }
+    }
+    return extras
+  }
+
+  function mergeWithExtras(data) {
+    return {
+      ...state.originalExtras,
+      ...(data || {})
+    }
+  }
+
+  function getDocKey() {
+    return state.filePath || `untitled:${state.docName}`
+  }
+
+  function updateTitleAndTopbar() {
+    const title = `思明 - ${state.docName}${state.dirty ? ' *' : ''}`
+    api.setWindowDirty(state.dirty, title)
+    renderTopbar()
+  }
+
+  function getCurrentFullData() {
+    if (state.mindMap && typeof state.mindMap.getData === 'function') {
+      return mergeWithExtras(state.mindMap.getData(true))
+    }
+    return mergeWithExtras(state.mindMapData)
+  }
+
+  function loadDocumentIntoEditor(doc) {
+    state.filePath = doc.filePath || null
+    state.docName = doc.name || '未命名'
+    state.originalExtras = extractExtras(doc.data)
+    state.mindMapData = doc.data
+    state.dirty = false
+    if (state.mindMap && typeof state.mindMap.setFullData === 'function') {
+      if (doc.data && doc.data.root) {
+        state.mindMap.setFullData(doc.data)
+      } else {
+        state.mindMap.setData(doc.data)
+      }
+    }
+    updateTitleAndTopbar()
+  }
+
+  async function handleNew() {
+    const doc = await api.newDocument()
+    loadDocumentIntoEditor(doc)
+    showToast('已新建空白导图')
+  }
+
+  async function handleOpen() {
+    const res = await api.openFileDialog()
+    if (res.canceled) return
+    if (!res.ok) {
+      showToast(res.error || '打开文件失败', 4000)
+      return
+    }
+    loadDocumentIntoEditor(res)
+    showToast(`已打开：${res.name}`)
+  }
+
+  async function handleOpenPath(filePath) {
+    const res = await api.openFilePath(filePath)
+    if (!res.ok) {
+      showToast(res.error || '打开文件失败', 4000)
+      return
+    }
+    loadDocumentIntoEditor(res)
+    showToast(`已打开：${res.name}`)
+  }
+
+  async function handleSave(asNew = false) {
+    const data = getCurrentFullData()
+    const res = asNew
+      ? await api.saveAsDocument({ data, defaultName: state.docName })
+      : await api.saveDocument({
+          filePath: state.filePath,
+          data,
+          defaultName: state.docName
+        })
+    if (res.canceled) return
+    if (!res.ok) {
+      showToast(res.error || '保存失败', 4000)
+      return
+    }
+    state.filePath = res.filePath
+    state.docName = res.name
+    state.dirty = false
+    state.lastHistoryAt = Date.now()
+    updateTitleAndTopbar()
+    showToast(`已保存：${res.name}.smm`)
+  }
+
+  function scheduleAutoSave() {
+    if (state.autoSaveTimer) clearTimeout(state.autoSaveTimer)
+    const sec = (state.settings && state.settings.autoSaveIntervalSec) || 30
+    state.autoSaveTimer = setTimeout(async () => {
+      if (!state.dirty) return
+      const data = getCurrentFullData()
+      if (state.filePath) {
+        const res = await api.saveDocument({
+          filePath: state.filePath,
+          data,
+          defaultName: state.docName
+        })
+        if (res.ok) {
+          state.dirty = false
+          updateTitleAndTopbar()
+        }
+      } else if (Date.now() - state.lastHistoryAt > 120000) {
+        await api.saveHistorySnapshot({
+          docKey: getDocKey(),
+          data,
+          reason: 'autosave'
+        })
+        state.lastHistoryAt = Date.now()
+      }
+    }, sec * 1000)
+  }
+
+  function closeModal() {
+    const host = document.getElementById('siming-modals')
+    if (host) host.innerHTML = ''
+  }
+
+  function openModal(title, bodyEl, footerButtons = []) {
+    const host = document.getElementById('siming-modals')
+    host.innerHTML = ''
+    const mask = document.createElement('div')
+    mask.className = 'sm-modal-mask'
+    mask.addEventListener('click', e => {
+      if (e.target === mask) closeModal()
+    })
+
+    const modal = document.createElement('div')
+    modal.className = 'sm-modal'
+
+    const header = document.createElement('div')
+    header.className = 'sm-modal-header'
+    const t = document.createElement('span')
+    t.textContent = title
+    const closeBtn = document.createElement('button')
+    closeBtn.className = 'sm-btn'
+    closeBtn.textContent = '关闭'
+    closeBtn.onclick = closeModal
+    header.append(t, closeBtn)
+
+    const body = document.createElement('div')
+    body.className = 'sm-modal-body'
+    body.appendChild(bodyEl)
+
+    const footer = document.createElement('div')
+    footer.className = 'sm-modal-footer'
+    for (const btnSpec of footerButtons) {
+      const b = document.createElement('button')
+      b.className = `sm-btn ${btnSpec.primary ? 'sm-btn-primary' : ''} ${btnSpec.danger ? 'sm-btn-danger' : ''}`
+      b.textContent = btnSpec.label
+      b.onclick = btnSpec.onClick
+      footer.appendChild(b)
+    }
+
+    modal.append(header, body)
+    if (footerButtons.length) modal.appendChild(footer)
+    mask.appendChild(modal)
+    host.appendChild(mask)
+  }
+
+  async function openRecentModal() {
+    const list = await api.getRecentFiles()
+    const wrap = document.createElement('div')
+    wrap.className = 'sm-list'
+    if (!list.length) {
+      wrap.textContent = '暂无最近打开的 .smm 文件。'
+    } else {
+      for (const item of list) {
+        const row = document.createElement('div')
+        row.className = 'sm-list-item'
+        const main = document.createElement('div')
+        main.className = 'sm-list-item-main'
+        main.innerHTML = `<div class="sm-list-item-title"></div><div class="sm-list-item-sub"></div>`
+        main.querySelector('.sm-list-item-title').textContent = item.name
+        main.querySelector('.sm-list-item-sub').textContent = item.path
+
+        const openBtn = document.createElement('button')
+        openBtn.className = 'sm-btn sm-btn-primary'
+        openBtn.textContent = '打开'
+        openBtn.onclick = async () => {
+          closeModal()
+          await handleOpenPath(item.path)
+        }
+
+        const revealBtn = document.createElement('button')
+        revealBtn.className = 'sm-btn'
+        revealBtn.textContent = '访达'
+        revealBtn.onclick = () => api.revealInFinder(item.path)
+
+        const rmBtn = document.createElement('button')
+        rmBtn.className = 'sm-btn sm-btn-danger'
+        rmBtn.textContent = '移除'
+        rmBtn.onclick = async () => {
+          await api.removeRecentFile(item.path)
+          openRecentModal()
+        }
+
+        row.append(main, openBtn, revealBtn, rmBtn)
+        wrap.appendChild(row)
+      }
+    }
+    openModal('最近文件', wrap, [
+      {
+        label: '清空列表',
+        danger: true,
+        onClick: async () => {
+          await api.clearRecentFiles()
+          openRecentModal()
+        }
+      }
+    ])
+  }
+
+  async function openHistoryModal() {
+    const docKey = getDocKey()
+    const list = await api.listHistorySnapshots(docKey)
+    const wrap = document.createElement('div')
+    wrap.className = 'sm-list'
+
+    const info = document.createElement('div')
+    info.className = 'sm-list-item-sub'
+    info.textContent = `当前文档：${state.docName}（共 ${list.length} 个本地快照）`
+    wrap.appendChild(info)
+
+    if (!list.length) {
+      const empty = document.createElement('div')
+      empty.textContent = '暂无历史快照。每次手动保存或点击下方「立即存快照」都会留存一份。'
+      wrap.appendChild(empty)
+    } else {
+      for (const snap of list) {
+        const row = document.createElement('div')
+        row.className = 'sm-list-item'
+        const main = document.createElement('div')
+        main.className = 'sm-list-item-main'
+        main.innerHTML = `<div class="sm-list-item-title"></div><div class="sm-list-item-sub"></div>`
+        main.querySelector('.sm-list-item-title').textContent = new Date(snap.createdAt).toLocaleString('zh-CN')
+        main.querySelector('.sm-list-item-sub').textContent = `${snap.name} · ${(snap.size / 1024).toFixed(1)} KB`
+
+        const restoreBtn = document.createElement('button')
+        restoreBtn.className = 'sm-btn sm-btn-primary'
+        restoreBtn.textContent = '恢复此版本'
+        restoreBtn.onclick = async () => {
+          const snapData = await api.readHistorySnapshot(snap.path)
+          await api.saveHistorySnapshot({ docKey, data: getCurrentFullData(), reason: 'before-restore' })
+          if (state.mindMap) {
+            state.mindMap.setFullData(snapData)
+          }
+          state.mindMapData = snapData
+          state.dirty = true
+          updateTitleAndTopbar()
+          closeModal()
+          showToast('已恢复历史快照（恢复前当前版本已自动备份）')
+        }
+
+        const delBtn = document.createElement('button')
+        delBtn.className = 'sm-btn sm-btn-danger'
+        delBtn.textContent = '删除'
+        delBtn.onclick = async () => {
+          await api.deleteHistorySnapshot(snap.path)
+          openHistoryModal()
+        }
+
+        row.append(main, restoreBtn, delBtn)
+        wrap.appendChild(row)
+      }
+    }
+
+    openModal('本地历史版本', wrap, [
+      {
+        label: '打开快照目录',
+        onClick: () => api.openHistoryDir(docKey)
+      },
+      {
+        label: '立即存快照',
+        primary: true,
+        onClick: async () => {
+          await api.saveHistorySnapshot({ docKey, data: getCurrentFullData(), reason: 'manual' })
+          showToast('已创建本地快照')
+          openHistoryModal()
+        }
+      }
+    ])
+  }
+
+  function convertDraftToMindMapNode(draft) {
+    return {
+      data: { text: draft.text || '未命名' },
+      children: Array.isArray(draft.children)
+        ? draft.children.map(convertDraftToMindMapNode)
+        : []
+    }
+  }
+
+  function renderTreeText(node, depth = 0) {
+    const indent = '  '.repeat(depth)
+    let out = `${indent}- ${node.text}\n`
+    if (Array.isArray(node.children)) {
+      for (const c of node.children) {
+        out += renderTreeText(c, depth + 1)
+      }
+    }
+    return out
+  }
+
+  function getSelectedNodeContext() {
+    if (!state.mindMap || !state.mindMap.renderer) return null
+    const active = state.mindMap.renderer.activeNodeList || []
+    if (!active.length) return null
+    const node = active[0]
+    const rawText = (node.nodeData && node.nodeData.data && node.nodeData.data.text) || ''
+    const plain = rawText.replace(/<[^>]+>/g, '').trim()
+    const serialize = n => ({
+      text: ((n.data && n.data.text) || '').replace(/<[^>]+>/g, '').trim(),
+      children: (n.children || []).map(serialize)
+    })
+    return {
+      node,
+      plain,
+      subtreeText: renderTreeText(serialize(node.nodeData))
+    }
+  }
+
+  async function openAiModal() {
+    state.settings = await api.getSettings()
+    const aiCfg = state.settings.ai
+    const selected = getSelectedNodeContext()
+    let previewResult = null
+
+    const wrap = document.createElement('div')
+    wrap.style.display = 'flex'
+    wrap.style.flexDirection = 'column'
+    wrap.style.gap = '12px'
+
+    const statusLine = document.createElement('div')
+    statusLine.className = 'sm-row'
+    statusLine.innerHTML = `<span class="sm-badge ${aiCfg.enabled ? 'sm-badge-on' : ''}">${aiCfg.enabled ? 'AI 已启用' : 'AI 默认关闭'}</span>`
+    const cfgBtn = document.createElement('button')
+    cfgBtn.className = 'sm-btn'
+    cfgBtn.textContent = '配置 AI 服务与钥匙串'
+    cfgBtn.onclick = () => openSettingsModal('ai')
+    statusLine.appendChild(cfgBtn)
+    wrap.appendChild(statusLine)
+
+    const actionField = document.createElement('div')
+    actionField.className = 'sm-field'
+    actionField.innerHTML = `<label>操作类型</label>
+      <select class="sm-select" id="sm-ai-action">
+        <option value="generate">生成新导图</option>
+        <option value="expand" ${selected ? 'selected' : ''}>续写选中节点（${selected ? selected.plain : '未选中节点'}）</option>
+        <option value="organize">整理优化选中分支</option>
+      </select>`
+    wrap.appendChild(actionField)
+
+    const promptField = document.createElement('div')
+    promptField.className = 'sm-field'
+    promptField.innerHTML = `<label>指令说明</label>
+      <textarea class="sm-textarea" id="sm-ai-prompt" placeholder="例如：围绕义乌毛绒玩具外贸出货流程生成思维导图"></textarea>`
+    wrap.appendChild(promptField)
+
+    const submitPreviewBox = document.createElement('div')
+    submitPreviewBox.className = 'sm-field'
+    submitPreviewBox.innerHTML = `<label>将发送给 AI 的内容（发送前确认）</label><pre class="sm-pre" id="sm-ai-outgoing"></pre>`
+    wrap.appendChild(submitPreviewBox)
+
+    const resultBox = document.createElement('div')
+    resultBox.className = 'sm-field'
+    resultBox.style.display = 'none'
+    resultBox.innerHTML = `<label>AI 生成预览（确认后才写入导图，支持 Cmd+Z 撤销）</label><pre class="sm-pre" id="sm-ai-result"></pre>`
+    wrap.appendChild(resultBox)
+
+    const actionSel = wrap.querySelector('#sm-ai-action')
+    const promptInput = wrap.querySelector('#sm-ai-prompt')
+    const outgoingPre = wrap.querySelector('#sm-ai-outgoing')
+    const resultPre = wrap.querySelector('#sm-ai-result')
+
+    function refreshOutgoing() {
+      const act = actionSel.value
+      const ctx = act === 'generate' ? '' : selected ? selected.subtreeText : '（当前未选中节点）'
+      outgoingPre.textContent = ctx
+        ? `目标接口：${aiCfg.baseUrl || '未配置'}（模型：${aiCfg.model || '未配置'}）\n指令：${promptInput.value || '（请填写）'}\n选中分支：\n${ctx}`
+        : `目标接口：${aiCfg.baseUrl || '未配置'}（模型：${aiCfg.model || '未配置'}）\n指令：${promptInput.value || '（请填写）'}`
+    }
+    actionSel.onchange = refreshOutgoing
+    promptInput.oninput = refreshOutgoing
+    refreshOutgoing()
+
+    openModal('AI 助手（预览后应用）', wrap, [
+      {
+        label: '发送并预览',
+        primary: true,
+        onClick: async () => {
+          const act = actionSel.value
+          if (act !== 'generate' && !selected) {
+            showToast('请先在画布中选中一个节点')
+            return
+          }
+          const prompt = promptInput.value.trim() || (act === 'expand' ? '请续写该节点的子分支' : act === 'organize' ? '请整理并优化此分支结构' : '')
+          if (!prompt) {
+            showToast('请输入指令说明')
+            return
+          }
+          resultBox.style.display = 'flex'
+          resultPre.textContent = '正在请求 AI 生成预览...'
+          const res = await api.runAiPreview({
+            action: act,
+            prompt,
+            contextText: act === 'generate' ? '' : selected.subtreeText
+          })
+          if (!res.ok) {
+            previewResult = null
+            resultPre.textContent = res.error || '生成失败'
+            return
+          }
+          previewResult = res
+          resultPre.textContent = renderTreeText(res.tree)
+        }
+      },
+      {
+        label: '确认应用到导图',
+        onClick: () => {
+          if (!previewResult || !previewResult.tree) {
+            showToast('请先点击「发送并预览」')
+            return
+          }
+          if (!state.mindMap) return
+          if (previewResult.action === 'generate') {
+            const nextRoot = convertDraftToMindMapNode(previewResult.tree)
+            state.mindMap.setData(nextRoot)
+          } else if (previewResult.action === 'expand' && selected) {
+            const kids = (previewResult.tree.children || []).map(convertDraftToMindMapNode)
+            if (kids.length) {
+              state.mindMap.execCommand('INSERT_MULTI_CHILD_NODE', [selected.node], kids)
+            }
+          } else if (previewResult.action === 'organize' && selected) {
+            const nextNode = convertDraftToMindMapNode(previewResult.tree)
+            state.mindMap.execCommand('SET_NODE_TEXT', selected.node, nextNode.data.text)
+            if (nextNode.children.length) {
+              state.mindMap.execCommand('INSERT_MULTI_CHILD_NODE', [selected.node], nextNode.children)
+            }
+          }
+          state.dirty = true
+          updateTitleAndTopbar()
+          closeModal()
+          showToast('已应用 AI 结果（可按 Cmd+Z 撤销）')
+        }
+      }
+    ])
+  }
+
+  async function openWebDavModal() {
+    const [settings, drives] = await Promise.all([
+      api.getSettings(),
+      api.detectCloudDrives()
+    ])
+    state.settings = settings
+    const cloudCfg = settings.cloudDrive || { enabled: false, localDir: '', cloudDir: '' }
+    const wdCfg = settings.webdav || { enabled: false, url: '', localDir: '', remoteDir: '/SimingMindMap' }
+
+    const wrap = document.createElement('div')
+    wrap.style.display = 'flex'
+    wrap.style.flexDirection = 'column'
+    wrap.style.gap = '12px'
+
+    // Detected macOS cloud drives (iCloud Drive / Google Drive / etc.)
+    const driveSection = document.createElement('div')
+    driveSection.className = 'sm-field'
+    const driveLabel = document.createElement('label')
+    driveLabel.textContent = '云盘同步（推荐：自动识别本机 iCloud Drive / Google Drive 等云盘）'
+    driveSection.appendChild(driveLabel)
+
+    const driveRow = document.createElement('div')
+    driveRow.className = 'sm-row'
+    driveRow.style.flexWrap = 'wrap'
+    if (drives.length) {
+      for (const d of drives) {
+        const b = document.createElement('button')
+        b.className = 'sm-btn'
+        b.textContent = `使用 ${d.label}`
+        b.onclick = async () => {
+          state.settings = await api.updateSettings({
+            cloudDrive: { enabled: true, provider: d.provider, cloudDir: d.defaultSyncDir }
+          })
+          showToast(`已选定云盘目录：${d.defaultSyncDir}`)
+          openWebDavModal()
+        }
+        driveRow.appendChild(b)
+      }
+    } else {
+      const hint = document.createElement('span')
+      hint.className = 'sm-list-item-sub'
+      hint.textContent = '未检测到默认云盘，可手动选择任意云盘目录。'
+      driveRow.appendChild(hint)
+    }
+    const pickCloudBtn = document.createElement('button')
+    pickCloudBtn.className = 'sm-btn'
+    pickCloudBtn.textContent = '自定义云盘目录'
+    pickCloudBtn.onclick = async () => {
+      const dir = await api.selectFolderDialog()
+      if (!dir) return
+      state.settings = await api.updateSettings({
+        cloudDrive: { enabled: true, provider: 'custom', cloudDir: dir }
+      })
+      openWebDavModal()
+    }
+    driveRow.appendChild(pickCloudBtn)
+    driveSection.appendChild(driveRow)
+    wrap.appendChild(driveSection)
+
+    const localRow = document.createElement('div')
+    localRow.className = 'sm-field'
+    localRow.innerHTML = `<label>本地导图目录（与云盘目录一致时直接保存在云盘中；不一致时按下方按钮双向同步）</label>`
+    const localPicker = document.createElement('div')
+    localPicker.className = 'sm-row'
+    const localInput = document.createElement('input')
+    localInput.className = 'sm-input'
+    localInput.readOnly = true
+    localInput.value = cloudCfg.localDir || '（未选择）'
+    const pickLocalBtn = document.createElement('button')
+    pickLocalBtn.className = 'sm-btn'
+    pickLocalBtn.textContent = '选本地目录'
+    pickLocalBtn.onclick = async () => {
+      const dir = await api.selectFolderDialog()
+      if (!dir) return
+      state.settings = await api.updateSettings({ cloudDrive: { localDir: dir } })
+      openWebDavModal()
+    }
+    localPicker.append(localInput, pickLocalBtn)
+    localRow.appendChild(localPicker)
+    wrap.appendChild(localRow)
+
+    const summary = document.createElement('pre')
+    summary.className = 'sm-pre'
+    summary.textContent = [
+      `云盘状态：${cloudCfg.enabled ? '已启用' : '默认关闭'}`,
+      `云盘目录：${cloudCfg.cloudDir || '未选择'}`,
+      `安全规则：直接走系统云盘，思明本身零额外外联；双边修改保留冲突副本；删除不跨设备传播。`,
+      `---`,
+      `可选 WebDAV：${wdCfg.enabled ? `已启用 (${wdCfg.url || '未填地址'})` : '未启用（可在「设置」里按需配置）'}`
+    ].join('\n')
+    wrap.appendChild(summary)
+
+    const logPre = document.createElement('pre')
+    logPre.className = 'sm-pre'
+    logPre.style.display = 'none'
+    wrap.appendChild(logPre)
+
+    openModal('云盘同步（iCloud / Google Drive / 可选 WebDAV）', wrap, [
+      {
+        label: '打开云盘目录',
+        onClick: () => {
+          if (cloudCfg.cloudDir) api.revealInFinder(cloudCfg.cloudDir)
+          else showToast('请先选择云盘目录')
+        }
+      },
+      {
+        label: '执行云盘同步',
+        primary: true,
+        onClick: async () => {
+          logPre.style.display = 'block'
+          logPre.textContent = '正在同步云盘 .smm 文件...'
+          const res = await api.syncCloudFolderNow()
+          logPre.textContent = [
+            res.message,
+            res.uploaded.length ? `同步到云盘：${res.uploaded.join(', ')}` : '',
+            res.downloaded.length ? `拉取到本地：${res.downloaded.join(', ')}` : '',
+            res.conflicts.length
+              ? `冲突双留：${res.conflicts.map(c => `${c.file} -> ${c.conflictCopy}`).join(', ')}`
+              : '',
+            res.errors.length ? `失败：${res.errors.map(e => `${e.file}: ${e.error}`).join('; ')}` : ''
+          ]
+            .filter(Boolean)
+            .join('\n')
+        }
+      },
+      ...(wdCfg.enabled
+        ? [
+            {
+              label: 'WebDAV 同步',
+              onClick: async () => {
+                logPre.style.display = 'block'
+                logPre.textContent = '正在执行可选 WebDAV 同步...'
+                const res = await api.syncWebDavNow()
+                logPre.textContent = res.message
+              }
+            }
+          ]
+        : [])
+    ])
+  }
+
+  async function openSettingsModal() {
+    state.settings = await api.getSettings()
+    const s = state.settings
+    const wrap = document.createElement('div')
+    wrap.style.display = 'flex'
+    wrap.style.flexDirection = 'column'
+    wrap.style.gap = '14px'
+
+    wrap.innerHTML = `
+      <div class="sm-field">
+        <label><input type="checkbox" id="sm-set-ai-en" ${s.ai.enabled ? 'checked' : ''}/> 启用 AI 助手（凭据仅存 macOS 钥匙串）</label>
+      </div>
+      <div class="sm-field">
+        <label>OpenAI 兼容接口地址（Base URL）</label>
+        <input class="sm-input" id="sm-set-ai-url" placeholder="https://api.openai.com/v1" />
+      </div>
+      <div class="sm-row">
+        <div class="sm-field" style="flex:1">
+          <label>模型名称</label>
+          <input class="sm-input" id="sm-set-ai-model" placeholder="gpt-4o-mini / deepseek-chat" />
+        </div>
+        <div class="sm-field" style="flex:1">
+          <label>API Key（${s.ai.hasApiKey ? '已安全存入钥匙串，留空保持不变' : '未配置'}）</label>
+          <input class="sm-input" type="password" id="sm-set-ai-key" placeholder="sk-..." />
+        </div>
+      </div>
+      <hr style="border:none;border-top:1px solid #e5e7eb;width:100%" />
+      <div class="sm-field">
+        <label><input type="checkbox" id="sm-set-wd-en" ${s.webdav.enabled ? 'checked' : ''}/> 启用 WebDAV 手动同步（密码仅存 macOS 钥匙串）</label>
+      </div>
+      <div class="sm-field">
+        <label>WebDAV 服务地址</label>
+        <input class="sm-input" id="sm-set-wd-url" placeholder="https://dav.example.com/dav" />
+      </div>
+      <div class="sm-row">
+        <div class="sm-field" style="flex:1">
+          <label>用户名</label>
+          <input class="sm-input" id="sm-set-wd-user" />
+        </div>
+        <div class="sm-field" style="flex:1">
+          <label>密码（${s.webdav.hasPassword ? '已存入钥匙串，留空不变' : '未配置'}）</label>
+          <input class="sm-input" type="password" id="sm-set-wd-pass" />
+        </div>
+      </div>
+      <div class="sm-field">
+        <label>本地同步目录</label>
+        <div class="sm-row">
+          <input class="sm-input" id="sm-set-wd-local" readonly />
+          <button class="sm-btn" id="sm-pick-dir" type="button">选择目录</button>
+        </div>
+      </div>
+      <div class="sm-field">
+        <label>远端目录路径</label>
+        <input class="sm-input" id="sm-set-wd-remote" placeholder="/SimingMindMap" />
+      </div>
+    `
+
+    wrap.querySelector('#sm-set-ai-url').value = s.ai.baseUrl || ''
+    wrap.querySelector('#sm-set-ai-model').value = s.ai.model || ''
+    wrap.querySelector('#sm-set-wd-url').value = s.webdav.url || ''
+    wrap.querySelector('#sm-set-wd-user').value = s.webdav.username || ''
+    wrap.querySelector('#sm-set-wd-local').value = s.webdav.localDir || ''
+    wrap.querySelector('#sm-set-wd-remote').value = s.webdav.remoteDir || '/SimingMindMap'
+
+    wrap.querySelector('#sm-pick-dir').onclick = async () => {
+      const dir = await api.selectFolderDialog()
+      if (dir) wrap.querySelector('#sm-set-wd-local').value = dir
+    }
+
+    openModal('思明设置（AI 与 WebDAV）', wrap, [
+      {
+        label: '保存设置',
+        primary: true,
+        onClick: async () => {
+          const patch = {
+            ai: {
+              enabled: wrap.querySelector('#sm-set-ai-en').checked,
+              baseUrl: wrap.querySelector('#sm-set-ai-url').value.trim(),
+              model: wrap.querySelector('#sm-set-ai-model').value.trim()
+            },
+            webdav: {
+              enabled: wrap.querySelector('#sm-set-wd-en').checked,
+              url: wrap.querySelector('#sm-set-wd-url').value.trim(),
+              username: wrap.querySelector('#sm-set-wd-user').value.trim(),
+              localDir: wrap.querySelector('#sm-set-wd-local').value.trim(),
+              remoteDir: wrap.querySelector('#sm-set-wd-remote').value.trim()
+            }
+          }
+          const newKey = wrap.querySelector('#sm-set-ai-key').value
+          if (newKey) patch.ai.apiKey = newKey
+          const newPass = wrap.querySelector('#sm-set-wd-pass').value
+          if (newPass) patch.webdav.password = newPass
+
+          state.settings = await api.updateSettings(patch)
+          closeModal()
+          renderTopbar()
+          showToast('设置已保存（凭据已存入 macOS 钥匙串）')
+        }
+      }
+    ])
+  }
+
+  async function openSecurityAuditModal() {
+    const audit = await api.getNetworkAudit()
+    const wrap = document.createElement('div')
+    wrap.style.display = 'flex'
+    wrap.style.flexDirection = 'column'
+    wrap.style.gap = '10px'
+
+    const pre = document.createElement('pre')
+    pre.className = 'sm-pre'
+    pre.textContent = [
+      `渲染进程零外联拦截：已开启（所有 http/https/ws 请求在主进程直接拦截）`,
+      `已拦截外联次数：${audit.blockedCount}`,
+      audit.recentBlocked.length
+        ? `最近拦截：\n${audit.recentBlocked.slice(0, 10).map(r => `  - [${r.resourceType}] ${r.url}`).join('\n')}`
+        : '最近拦截：无（0 条外联尝试）',
+      '',
+      `用户主动授权的 AI / WebDAV 主进程调用：${audit.mainProcessAllowedCalls.length} 次`,
+      audit.mainProcessAllowedCalls.length
+        ? audit.mainProcessAllowedCalls.slice(0, 10).map(c => `  - [${c.feature}] ${c.host} (${c.timestamp})`).join('\n')
+        : '  无'
+    ].join('\n')
+
+    wrap.appendChild(pre)
+    openModal('思明零外联安全审计', wrap)
+  }
+
+  function renderTopbar() {
+    const bar = document.getElementById('siming-topbar')
+    if (!bar) return
+    bar.innerHTML = ''
+
+    const left = document.createElement('div')
+    left.className = 'sm-left'
+
+    const brand = document.createElement('div')
+    brand.className = 'sm-brand'
+    brand.innerHTML = `<span class="sm-brand-dot"></span><span>思明</span>`
+
+    const docTitle = document.createElement('div')
+    docTitle.className = 'sm-doc-title'
+    docTitle.title = state.filePath || '尚未保存到本地文件'
+    docTitle.textContent = state.docName
+    if (state.dirty) {
+      const dot = document.createElement('span')
+      dot.className = 'sm-dirty-dot'
+      dot.textContent = '●'
+      docTitle.appendChild(dot)
+    }
+    docTitle.onclick = () => {
+      if (state.filePath) api.revealInFinder(state.filePath)
+      else showToast('当前为新建未保存文件，按 Cmd+S 保存')
+    }
+
+    left.append(brand, docTitle)
+
+    const right = document.createElement('div')
+    right.className = 'sm-right'
+
+    const addBtn = (label, onClick, primary = false) => {
+      const b = document.createElement('button')
+      b.className = `sm-btn ${primary ? 'sm-btn-primary' : ''}`
+      b.textContent = label
+      b.onclick = onClick
+      right.appendChild(b)
+    }
+
+    addBtn('新建', handleNew)
+    addBtn('打开', handleOpen)
+    addBtn('保存', () => handleSave(false), true)
+    addBtn('另存为', () => handleSave(true))
+    addBtn('最近', openRecentModal)
+    addBtn('历史', openHistoryModal)
+    addBtn('AI', openAiModal)
+    addBtn('云盘同步', openWebDavModal)
+    addBtn('设置', openSettingsModal)
+
+    const shield = document.createElement('button')
+    shield.className = 'sm-pill'
+    shield.textContent = '纯离线 · 0 外联'
+    shield.onclick = openSecurityAuditModal
+    right.appendChild(shield)
+
+    bar.append(left, right)
+  }
+
+  // Wire window.takeOverAppMethods for wanglin2/mind-map
+  window.takeOverAppMethods = {
+    getMindMapData: () => state.mindMapData,
+    saveMindMapData: data => {
+      state.mindMapData = mergeWithExtras(data)
+      state.dirty = true
+      updateTitleAndTopbar()
+      scheduleAutoSave()
+    },
+    getMindMapConfig: () => state.mindMapConfig,
+    saveMindMapConfig: config => {
+      state.mindMapConfig = config || {}
+    },
+    getLanguage: () => state.lang || 'zh',
+    saveLanguage: lang => {
+      state.lang = lang || 'zh'
+      api.updateSettings({ language: state.lang })
+    },
+    getLocalConfig: () => state.localConfig,
+    saveLocalConfig: config => {
+      state.localConfig = config || {}
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', async () => {
+    const [initialDoc, settings] = await Promise.all([
+      api.getInitialDocument(),
+      api.getSettings()
+    ])
+    state.settings = settings
+    state.lang = settings.language || 'zh'
+    state.filePath = initialDoc.filePath || null
+    state.docName = initialDoc.name || '未命名'
+    state.originalExtras = extractExtras(initialDoc.data)
+    state.mindMapData = initialDoc.data
+
+    renderTopbar()
+
+    if (window.$bus) {
+      window.$bus.$on('app_inited', mindMap => {
+        state.mindMap = mindMap
+      })
+    }
+
+    if (typeof window.initApp === 'function') {
+      window.initApp()
+    }
+
+    api.onMenuCommand((cmd, arg) => {
+      if (cmd === 'new') handleNew()
+      else if (cmd === 'open') handleOpen()
+      else if (cmd === 'openFilePath' && typeof arg === 'string') handleOpenPath(arg)
+      else if (cmd === 'save') handleSave(false)
+      else if (cmd === 'saveAs') handleSave(true)
+      else if (cmd === 'openRecent') openRecentModal()
+      else if (cmd === 'openHistory') openHistoryModal()
+      else if (cmd === 'openAi') openAiModal()
+      else if (cmd === 'openWebDav') openWebDavModal()
+      else if (cmd === 'openSettings') openSettingsModal()
+      else if (cmd === 'openSecurityAudit') openSecurityAuditModal()
+      else if (cmd === 'import' && window.$bus) window.$bus.$emit('showImport')
+      else if (cmd === 'export' && window.$bus) window.$bus.$emit('showExport')
+    })
+  })
+})()
