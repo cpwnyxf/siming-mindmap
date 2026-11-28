@@ -6,19 +6,14 @@
     v-if="isOutlineEdit"
   >
     <div class="btnList">
-      <el-tooltip
-        class="item"
-        effect="dark"
-        :content="$t('outline.print')"
-        placement="top"
-      >
-        <div class="btn" @click="onPrint">
-          <span class="icon iconfont iconprinting"></span>
-        </div>
-      </el-tooltip>
-      <div class="btn" @click="onClose">
+      <button class="outlineActionBtn" @click="onPrint" title="打印大纲">
+        <span class="icon iconfont iconprinting"></span>
+        <span>打印</span>
+      </button>
+      <button class="outlineActionBtn primary" @click="onClose" title="返回思维导图 (Esc)">
         <span class="icon iconfont iconguanbi"></span>
-      </div>
+        <span>返回导图</span>
+      </button>
     </div>
     <div
       class="outlineEditBox"
@@ -100,12 +95,11 @@ export default {
     })
   },
   watch: {
-    isOutlineEdit(val) {
+    isOutlineEdit(val, oldVal) {
       if (val) {
         this.refresh()
-        this.$nextTick(() => {
-          document.body.appendChild(this.$refs.outlineEditContainer)
-        })
+      } else if (oldVal && this.data && this.data.length > 0) {
+        this.$bus.$emit('setData', this.getData())
       }
     }
   },
@@ -220,9 +214,14 @@ export default {
       })
     },
 
-    // 删除节点
+    // 删除节点 / Esc 返回导图
     onKeyDown(e) {
       if (!this.isOutlineEdit) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        this.onClose()
+        return
+      }
       if ([46, 8].includes(e.keyCode) && this.currentData) {
         e.stopPropagation()
         this.$refs.tree.remove(this.currentData)
@@ -249,7 +248,6 @@ export default {
     // 关闭
     onClose() {
       this.setIsOutlineEdit(false)
-      this.$bus.$emit('setData', this.getData())
     },
 
     // 滚动
@@ -294,38 +292,71 @@ export default {
 .outlineEditContainer {
   position: fixed;
   left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1999;
-  background-color: #fff;
+  top: 84px;
+  right: 0;
+  bottom: 0;
+  z-index: 90;
+  background-color: #ffffff;
   overflow: hidden;
 
   &.isDark {
-    background-color: #262a2e;
+    background-color: #1e2227;
 
-    .btnList {
-      .btn {
-        .icon {
-          color: #fff;
-        }
+    .outlineActionBtn {
+      background: #2d3238;
+      border-color: hsla(0, 0%, 100%, 0.14);
+      color: #e2e8f0;
+
+      &.primary {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
       }
+    }
+
+    .customNode {
+      color: rgba(255, 255, 255, 0.9);
     }
   }
 
   .btnList {
     position: absolute;
-    right: 40px;
-    top: 20px;
+    right: 24px;
+    top: 16px;
     display: flex;
     align-items: center;
+    gap: 8px;
+    z-index: 5;
 
-    .btn {
+    .outlineActionBtn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      color: #1e293b;
+      font-size: 12px;
+      padding: 6px 12px;
+      border-radius: 8px;
       cursor: pointer;
-      margin-left: 12px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+
+      &:hover {
+        background: #f8fafc;
+      }
+
+      &.primary {
+        background: #2563eb;
+        border-color: #2563eb;
+        color: #ffffff;
+
+        &:hover {
+          background: #1d4ed8;
+        }
+      }
 
       .icon {
-        font-size: 28px;
+        font-size: 14px;
       }
     }
   }
@@ -334,17 +365,17 @@ export default {
     width: 100%;
     height: 100%;
     overflow-y: auto;
-    padding: 50px 0;
+    padding: 56px 24px 72px 24px;
 
     .outlineEdit {
-      width: 1000px;
-      height: 100%;
+      max-width: 860px;
+      width: 100%;
       height: max-content;
       margin: 0 auto;
 
       /deep/ .customNode {
         .nodeEdit {
-          max-width: 800px;
+          max-width: 760px;
         }
       }
     }

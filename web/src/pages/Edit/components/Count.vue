@@ -106,7 +106,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
-  z-index: 100;
+  z-index: 200;
 
   .viewSwitch {
     display: flex;

@@ -160,7 +160,8 @@ body.sm-zen .navigatorContainer {
   display: none !important;
 }
 
-body.sm-zen #siming-editor-host {
+body.sm-zen #siming-editor-host,
+body.sm-zen .editContainer {
   top: 0 !important;
 }
 
