@@ -71,6 +71,12 @@ export default {
   created() {
     this.$bus.$on('demonstrate_jump', this.onJump)
     this.$bus.$on('exit_demonstrate', this.onExit)
+    this.$bus.$on('enter_demonstrate', this.enterDemoMode)
+  },
+  beforeDestroy() {
+    this.$bus.$off('demonstrate_jump', this.onJump)
+    this.$bus.$off('exit_demonstrate', this.onExit)
+    this.$bus.$off('enter_demonstrate', this.enterDemoMode)
   },
   methods: {
     enterDemoMode() {

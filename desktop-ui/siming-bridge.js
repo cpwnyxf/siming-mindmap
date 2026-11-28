@@ -3,7 +3,7 @@
   const api = window.simingAPI
   if (!api) return
 
-  const KNOWN_TOP_KEYS = new Set(['root', 'layout', 'theme', 'view', 'config'])
+  const KNOWN_TOP_KEYS = new Set(['root', 'layout', 'theme', 'view'])
 
   const state = {
     tabs: [],
@@ -24,6 +24,11 @@
   }
 
   let tabSeq = 1
+  let suppressDirtyUntil = 0
+
+  function markProgrammaticLoad(ms = 600) {
+    suppressDirtyUntil = Date.now() + ms
+  }
 
   function syncActiveTabFromState() {
     const tab = state.tabs.find(t => t.id === state.activeTabId)
@@ -73,6 +78,7 @@
     syncActiveTabFromState()
     const target = state.tabs.find(t => t.id === tabId)
     if (!target) return
+    markProgrammaticLoad()
     state.activeTabId = target.id
     state.filePath = target.filePath
     state.docName = target.docName
@@ -92,6 +98,7 @@
   async function createNewTab(doc = null) {
     syncActiveTabFromState()
     const d = doc || (await api.newDocument())
+    markProgrammaticLoad()
     const id = `tab-${tabSeq++}`
     const tab = {
       id,
@@ -118,10 +125,37 @@
     updateTitleAndTopbar()
   }
 
-  function closeTab(tabId) {
+  function closeTab(tabId, force = false) {
     if (state.tabs.length <= 1) return
     const idx = state.tabs.findIndex(t => t.id === tabId)
     if (idx === -1) return
+    const tab = state.tabs[idx]
+    if (!force && tab.dirty) {
+      const msg = document.createElement('div')
+      msg.textContent = `标签页「${tab.docName}」有未保存的修改，是否先保存再关闭？`
+      openModal('关闭未保存的标签页', msg, [
+        { label: '取消', onClick: closeModal },
+        {
+          label: '不保存关闭',
+          danger: true,
+          onClick: () => {
+            closeModal()
+            closeTab(tabId, true)
+          }
+        },
+        {
+          label: '保存并关闭',
+          primary: true,
+          onClick: async () => {
+            closeModal()
+            if (state.activeTabId !== tabId) switchToTab(tabId)
+            await handleSave(false)
+            if (!state.dirty) closeTab(tabId, true)
+          }
+        }
+      ])
+      return
+    }
     state.tabs.splice(idx, 1)
     if (state.activeTabId === tabId) {
       const next = state.tabs[Math.max(0, idx - 1)]
@@ -202,6 +236,7 @@
   }
 
   function loadDocumentIntoEditor(doc) {
+    markProgrammaticLoad()
     state.filePath = doc.filePath || null
     state.docName = doc.name || '未命名'
     state.originalExtras = extractExtras(doc.data)
@@ -280,24 +315,38 @@
   }
 
   function scheduleAutoSave() {
-    if (state.autoSaveTimer) clearTimeout(state.autoSaveTimer)
+    const tab = state.tabs.find(t => t.id === state.activeTabId)
+    if (!tab) return
+    if (tab.autoSaveTimer) clearTimeout(tab.autoSaveTimer)
+    const targetTabId = tab.id
     const sec = (state.settings && state.settings.autoSaveIntervalSec) || 30
-    state.autoSaveTimer = setTimeout(async () => {
-      if (!state.dirty) return
-      const data = getCurrentFullData()
-      if (state.filePath) {
+    tab.autoSaveTimer = setTimeout(async () => {
+      const liveTab = state.tabs.find(t => t.id === targetTabId)
+      if (!liveTab) return
+      const isCurrent = state.activeTabId === targetTabId
+      const isDirty = isCurrent ? state.dirty : liveTab.dirty
+      if (!isDirty) return
+      const data = isCurrent ? getCurrentFullData() : liveTab.mindMapData
+      const fPath = isCurrent ? state.filePath : liveTab.filePath
+      const dName = isCurrent ? state.docName : liveTab.docName
+      if (fPath) {
         const res = await api.saveDocument({
-          filePath: state.filePath,
+          filePath: fPath,
           data,
-          defaultName: state.docName
+          defaultName: dName
         })
         if (res.ok) {
-          state.dirty = false
-          updateTitleAndTopbar()
+          liveTab.dirty = false
+          if (isCurrent) {
+            state.dirty = false
+            updateTitleAndTopbar()
+          } else {
+            renderTabbar()
+          }
         }
       } else if (Date.now() - state.lastHistoryAt > 120000) {
         await api.saveHistorySnapshot({
-          docKey: getDocKey(),
+          docKey: `untitled:${dName}`,
           data,
           reason: 'autosave'
         })
@@ -612,7 +661,7 @@
       },
       {
         label: '确认应用到导图',
-        onClick: () => {
+        onClick: async () => {
           if (!previewResult || !previewResult.tree) {
             showToast('请先点击「发送并预览」')
             return
@@ -620,8 +669,29 @@
           if (!state.mindMap) return
           if (previewResult.action === 'generate') {
             const nextRoot = convertDraftToMindMapNode(previewResult.tree)
-            state.mindMap.setData(nextRoot)
-          } else if (previewResult.action === 'expand' && selected) {
+            const newDoc = {
+              filePath: null,
+              name: previewResult.tree.text.slice(0, 20) || 'AI 生成导图',
+              data: {
+                root: nextRoot,
+                layout: 'logicalStructure',
+                theme: { template: state.settings && state.settings.darkMode ? 'dark4' : 'classic4', config: {} },
+                view: null
+              }
+            }
+            await createNewTab(newDoc)
+            state.dirty = true
+            updateTitleAndTopbar()
+            closeModal()
+            showToast('已在新标签页生成 AI 导图（原导图未受影响）')
+            return
+          }
+          await api.saveHistorySnapshot({
+            docKey: getDocKey(),
+            data: getCurrentFullData(),
+            reason: 'before-ai'
+          })
+          if (previewResult.action === 'expand' && selected) {
             const kids = (previewResult.tree.children || []).map(convertDraftToMindMapNode)
             if (kids.length) {
               state.mindMap.execCommand('INSERT_MULTI_CHILD_NODE', [selected.node], kids)
@@ -636,7 +706,7 @@
           state.dirty = true
           updateTitleAndTopbar()
           closeModal()
-          showToast('已应用 AI 结果（可按 Cmd+Z 撤销）')
+          showToast('已应用 AI 结果（可按 ⌘Z 撤销，并在历史版本留存备份）')
         }
       }
     ])
@@ -1124,7 +1194,13 @@
       closeTab(state.activeTabId)
     } else if (meta && e.key === '/') {
       e.preventDefault()
-      emitBus('execCommand', 'TOGGLE_NODE_EXPAND')
+      if (state.mindMap && state.mindMap.renderer) {
+        const active = state.mindMap.renderer.activeNodeList || []
+        if (active.length === 1) {
+          const curExpand = active[0].getData('expand') !== false
+          state.mindMap.execCommand('SET_NODE_EXPAND', active[0], !curExpand)
+        }
+      }
     } else if (meta && e.key.toLowerCase() === 'f') {
       e.preventDefault()
       emitBus('show_search')
@@ -1156,6 +1232,9 @@
     getMindMapData: () => state.mindMapData,
     saveMindMapData: data => {
       state.mindMapData = mergeWithExtras(data)
+      if (Date.now() < suppressDirtyUntil) {
+        return
+      }
       state.dirty = true
       updateTitleAndTopbar()
       scheduleAutoSave()
@@ -1182,7 +1261,14 @@
     ])
     state.settings = settings
     state.lang = settings.language || 'zh'
+    markProgrammaticLoad(1000)
     const initialId = `tab-${tabSeq++}`
+    if (settings.darkMode) {
+      state.localConfig = { ...(state.localConfig || {}), isDark: true }
+      if (initialDoc.data && initialDoc.data.theme && (!initialDoc.filePath)) {
+        initialDoc.data.theme.template = 'dark4'
+      }
+    }
     state.tabs = [
       {
         id: initialId,

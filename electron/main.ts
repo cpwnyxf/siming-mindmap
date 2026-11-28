@@ -31,6 +31,28 @@ app.setName('思明')
 let mainWindow: BrowserWindow | null = null
 let pendingOpenFilePath: string | null = null
 let isDocumentDirty = false
+const authorizedFilePaths = new Set<string>()
+
+function authorizeFilePath(filePath: string): void {
+  if (filePath) authorizedFilePaths.add(path.resolve(filePath))
+}
+
+function isAuthorizedFilePath(filePath: string): boolean {
+  const resolved = path.resolve(filePath)
+  if (authorizedFilePaths.has(resolved)) return true
+  if (getRecentFiles().some(r => path.resolve(r.path) === resolved)) {
+    authorizedFilePaths.add(resolved)
+    return true
+  }
+  const s = getSettings()
+  const dirs = [s.cloudDrive?.localDir, s.cloudDrive?.cloudDir, s.webdav?.localDir].filter(Boolean)
+  for (const d of dirs) {
+    if (resolved.startsWith(path.resolve(d) + path.sep) && resolved.endsWith('.smm')) {
+      return true
+    }
+  }
+  return false
+}
 
 function sendMenuCommand(command: string, arg?: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -189,6 +211,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('doc:openDialog', async () => {
     const filePath = await showOpenSmmDialog(mainWindow)
     if (!filePath) return { ok: false, canceled: true }
+    authorizeFilePath(filePath)
     const res = readSmmFile(filePath)
     if (res.ok) {
       addRecentFile(filePath)
@@ -197,6 +220,9 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('doc:openPath', (_event, filePath: string) => {
+    if (!filePath || !isAuthorizedFilePath(filePath)) {
+      return { ok: false, error: '拒绝访问未授权的文件路径，请通过打开对话框选择文件' }
+    }
     const res = readSmmFile(filePath)
     if (res.ok) {
       addRecentFile(filePath)
@@ -211,9 +237,13 @@ function registerIpcHandlers(): void {
       payload: { filePath?: string | null; data: Record<string, unknown>; defaultName?: string }
     ) => {
       let targetPath = payload.filePath || null
+      if (targetPath && !isAuthorizedFilePath(targetPath)) {
+        return { ok: false, filePath: targetPath, name: '', error: '拒绝写入未授权的文件路径' }
+      }
       if (!targetPath) {
         targetPath = await showSaveSmmDialog(mainWindow, payload.defaultName || '未命名')
         if (!targetPath) return { ok: false, canceled: true }
+        authorizeFilePath(targetPath)
       }
       const res = saveSmmFile(targetPath, payload.data)
       if (res.ok) {
@@ -228,6 +258,7 @@ function registerIpcHandlers(): void {
     async (_event, payload: { data: Record<string, unknown>; defaultName?: string }) => {
       const targetPath = await showSaveSmmDialog(mainWindow, payload.defaultName || '未命名')
       if (!targetPath) return { ok: false, canceled: true }
+      authorizeFilePath(targetPath)
       const res = saveSmmFile(targetPath, payload.data)
       if (res.ok) {
         saveHistorySnapshot(targetPath, payload.data, 'saveas')
@@ -286,6 +317,7 @@ function registerIpcHandlers(): void {
 // macOS file association: double-clicking a .smm file
 app.on('open-file', (event, filePath) => {
   event.preventDefault()
+  authorizeFilePath(filePath)
   if (mainWindow && !mainWindow.isDestroyed()) {
     sendMenuCommand('openFilePath', filePath)
   } else {

@@ -47,6 +47,36 @@ function joinRemoteUrl(baseUrl: string, remoteDir: string, fileName = ''): strin
   return `${cleanBase}${encodedDir}/${encodeURIComponent(fileName)}`
 }
 
+function isSafeSmmFileName(name: string): boolean {
+  if (!name || !name.endsWith('.smm') || name.startsWith('.')) return false
+  if (name.includes('/') || name.includes('\\') || name.includes('..') || name.includes('\0')) return false
+  return true
+}
+
+function resolveSafeLocalFile(localDir: string, fileName: string): string {
+  if (!isSafeSmmFileName(fileName)) {
+    throw new Error(`非法文件名已拦截：${fileName}`)
+  }
+  const baseDir = path.resolve(localDir)
+  const resolved = path.resolve(baseDir, fileName)
+  if (!resolved.startsWith(baseDir + path.sep)) {
+    throw new Error(`路径越界已拦截：${fileName}`)
+  }
+  return resolved
+}
+
+function assertSafeWebDavUrl(rawUrl: string): void {
+  const parsed = new URL(rawUrl)
+  const isLocal =
+    parsed.hostname === 'localhost' ||
+    parsed.hostname === '127.0.0.1' ||
+    parsed.hostname === '::1' ||
+    parsed.hostname === '[::1]'
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+    throw new Error('远程 WebDAV 地址必须使用 HTTPS（仅本机 localhost 允许 HTTP）')
+  }
+}
+
 function parsePropfindSmmFiles(xmlText: string): string[] {
   const files = new Set<string>()
   const hrefRegex = /<(?:[a-zA-Z0-9_-]+:)?href[^>]*>([^<]+)<\/(?:[a-zA-Z0-9_-]+:)?href>/gi
@@ -57,11 +87,11 @@ function parsePropfindSmmFiles(xmlText: string): string[] {
     const base = cleanHref.split('/').pop() || ''
     try {
       const decoded = decodeURIComponent(base)
-      if (decoded.endsWith('.smm') && !decoded.startsWith('.')) {
+      if (isSafeSmmFileName(decoded)) {
         files.add(decoded)
       }
     } catch {
-      if (base.endsWith('.smm') && !base.startsWith('.')) {
+      if (isSafeSmmFileName(base)) {
         files.add(base)
       }
     }
@@ -116,6 +146,11 @@ async function ensureRemoteDir(
 export async function testWebDavConnection(): Promise<WebDavTestResult> {
   const cfg = getSettings().webdav
   if (!cfg.url) return { ok: false, message: '请先填写 WebDAV 服务地址' }
+  try {
+    assertSafeWebDavUrl(cfg.url)
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : String(err) }
+  }
   const password = getWebDavPassword()
   const auth = buildAuthHeader(cfg.username, password)
   const dirUrl = joinRemoteUrl(cfg.url, cfg.remoteDir)
@@ -153,6 +188,12 @@ export async function syncWebDavNow(): Promise<WebDavSyncReport> {
   }
   if (!fs.existsSync(cfg.localDir)) {
     report.message = `本地同步目录不存在：${cfg.localDir}`
+    return report
+  }
+  try {
+    assertSafeWebDavUrl(cfg.url)
+  } catch (err) {
+    report.message = err instanceof Error ? err.message : String(err)
     return report
   }
 
@@ -194,7 +235,16 @@ export async function syncWebDavNow(): Promise<WebDavSyncReport> {
     const allFiles = Array.from(new Set([...localFiles, ...remoteFiles])).sort()
 
     for (const fileName of allFiles) {
-      const localPath = path.join(cfg.localDir, fileName)
+      let localPath: string
+      try {
+        localPath = resolveSafeLocalFile(cfg.localDir, fileName)
+      } catch (pathErr) {
+        report.errors.push({
+          file: fileName,
+          error: pathErr instanceof Error ? pathErr.message : String(pathErr)
+        })
+        continue
+      }
       const remoteUrl = joinRemoteUrl(cfg.url, cfg.remoteDir, fileName)
       const hasLocal = localFiles.has(fileName)
       const hasRemote = remoteFiles.has(fileName)

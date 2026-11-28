@@ -31,7 +31,7 @@
 <script>
 import { mapState, mapMutations } from 'vuex'
 
-let countEl = document.createElement('div')
+const domParser = typeof DOMParser !== 'undefined' ? new DOMParser() : null
 export default {
   props: {
     mindMap: {
@@ -68,8 +68,12 @@ export default {
       this.words = 0
       this.num = 0
       this.walk(data)
-      countEl.innerHTML = this.textStr
-      this.words = countEl.textContent.length
+      if (domParser) {
+        const doc = domParser.parseFromString(this.textStr, 'text/html')
+        this.words = (doc.body && doc.body.textContent ? doc.body.textContent : '').length
+      } else {
+        this.words = this.textStr.replace(/<[^>]+>/g, '').length
+      }
     },
 
     walk(data) {

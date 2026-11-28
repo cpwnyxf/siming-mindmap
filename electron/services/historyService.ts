@@ -95,7 +95,7 @@ export function listHistorySnapshots(docKey: string): HistorySnapshotItem[] {
 export function readHistorySnapshot(snapshotPath: string): Record<string, unknown> {
   const resolved = path.resolve(snapshotPath)
   const root = path.resolve(getHistoryRoot())
-  if (!resolved.startsWith(root)) {
+  if (!resolved.startsWith(root + path.sep)) {
     throw new Error('非法历史快照路径')
   }
   const raw = fs.readFileSync(resolved, 'utf-8')
@@ -105,7 +105,7 @@ export function readHistorySnapshot(snapshotPath: string): Record<string, unknow
 export function deleteHistorySnapshot(snapshotPath: string): boolean {
   const resolved = path.resolve(snapshotPath)
   const root = path.resolve(getHistoryRoot())
-  if (!resolved.startsWith(root) || !fs.existsSync(resolved)) return false
+  if (!resolved.startsWith(root + path.sep) || !fs.existsSync(resolved)) return false
   fs.rmSync(resolved, { force: true })
   return true
 }

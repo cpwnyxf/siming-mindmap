@@ -155,9 +155,30 @@ export default {
     },
 
     toggleDark() {
+      const nextDark = !this.isDark
       this.setLocalConfig({
-        isDark: !this.isDark
+        isDark: nextDark
       })
+      if (this.mindMap && typeof this.mindMap.getTheme === 'function') {
+        const curTheme = this.mindMap.getTheme()
+        const darkThemes = new Set([
+          'dark', 'dark2', 'dark3', 'dark4', 'darkNightLceBlade',
+          'blackGold', 'blackHumour', 'lateNightOffice', 'neonLamp', 'oreo', 'coffee'
+        ])
+        if (nextDark) {
+          if (!darkThemes.has(curTheme)) {
+            this._lastLightTheme = curTheme || 'classic4'
+            this.mindMap.setTheme('dark4')
+          }
+        } else {
+          if (darkThemes.has(curTheme)) {
+            this.mindMap.setTheme(this._lastLightTheme || 'classic4')
+          }
+        }
+      }
+      if (window.simingAPI && typeof window.simingAPI.updateSettings === 'function') {
+        window.simingAPI.updateSettings({ darkMode: nextDark })
+      }
     },
 
     handleCommand(command) {

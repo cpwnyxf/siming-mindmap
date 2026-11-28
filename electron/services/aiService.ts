@@ -112,8 +112,13 @@ export async function runAiPreview(input: AiRequestInput): Promise<AiPreviewResu
   try {
     endpoint = normalizeEndpoint(settings.baseUrl)
     const parsed = new URL(endpoint)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('仅支持 http/https 接口地址')
+    const isLocal =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]'
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      throw new Error('远程 AI 接口必须使用 HTTPS（仅本机 localhost 允许 HTTP）')
     }
   } catch (err) {
     return {
