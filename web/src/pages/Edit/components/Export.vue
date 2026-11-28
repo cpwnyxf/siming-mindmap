@@ -10,6 +10,8 @@
     element-loading-background="rgba(0, 0, 0, 0.8)"
     :width="isMobile ? '90%' : '800px'"
     :top="isMobile ? '20px' : '15vh'"
+  
+    append-to-body
   >
     <div class="exportContainer" :class="{ isDark: isDark }">
       <!-- 导出类型选择 -->

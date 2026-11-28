@@ -5,6 +5,8 @@
     :visible.sync="dialogVisible"
     :width="isMobile ? '90%' : '50%'"
     :top="isMobile ? '20px' : '15vh'"
+  
+    append-to-body
   >
     <el-input
       v-model="tag"

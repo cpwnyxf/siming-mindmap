@@ -98,7 +98,7 @@ export default {
 .sidebarContainer {
   position: fixed;
   right: -300px;
-  top: 52px;
+  top: 84px;
   bottom: 0;
   width: 296px;
   background-color: #ffffff;

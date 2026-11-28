@@ -5,6 +5,8 @@
     :visible.sync="dialogVisible"
     :width="isMobile ? '90%' : '600px'"
     :top="isMobile ? '20px' : '15vh'"
+  
+    append-to-body
   >
     <div class="title">方式一</div>
     <ImgUpload

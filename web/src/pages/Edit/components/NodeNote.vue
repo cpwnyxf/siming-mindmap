@@ -5,6 +5,8 @@
     :visible.sync="dialogVisible"
     :width="isMobile ? '90%' : '50%'"
     :top="isMobile ? '20px' : '15vh'"
+  
+    append-to-body
   >
     <!-- <el-input
       type="textarea"
@@ -89,8 +91,8 @@ export default {
         this.editor = new Editor({
           el: this.$refs.noteEditor,
           height: '500px',
-          initialEditType: 'markdown',
-          previewStyle: 'vertical'
+          initialEditType: 'wysiwyg',
+          previewStyle: 'tab'
         })
       }
       this.editor.setMarkdown(this.note)

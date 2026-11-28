@@ -4,6 +4,8 @@
     :title="$t('nodeIcon.title')"
     :visible.sync="dialogVisible"
     width="500"
+  
+    append-to-body
   >
     <div class="item" v-for="item in nodeIconList" :key="item.name">
       <div class="title">{{ item.name }}</div>

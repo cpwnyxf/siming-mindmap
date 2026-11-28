@@ -6,9 +6,12 @@
   const KNOWN_TOP_KEYS = new Set(['root', 'layout', 'theme', 'view', 'config'])
 
   const state = {
+    tabs: [],
+    activeTabId: null,
     filePath: null,
     docName: '未命名',
     dirty: false,
+    zenMode: false,
     mindMap: null,
     mindMapData: null,
     originalExtras: {},
@@ -18,6 +21,130 @@
     settings: null,
     autoSaveTimer: null,
     lastHistoryAt: 0
+  }
+
+  let tabSeq = 1
+
+  function syncActiveTabFromState() {
+    const tab = state.tabs.find(t => t.id === state.activeTabId)
+    if (!tab) return
+    tab.filePath = state.filePath
+    tab.docName = state.docName
+    tab.dirty = state.dirty
+    tab.mindMapData = getCurrentFullData()
+    tab.originalExtras = state.originalExtras
+  }
+
+  function renderTabbar() {
+    const bar = document.getElementById('siming-tabbar')
+    if (!bar) return
+    bar.innerHTML = ''
+    for (const tab of state.tabs) {
+      const el = document.createElement('div')
+      el.className = `sm-tab ${tab.id === state.activeTabId ? 'active' : ''}`
+      el.title = tab.filePath || tab.docName
+      el.innerHTML = `<span class="sm-tab-name"></span>${tab.dirty ? '<span class="sm-dirty-dot">●</span>' : ''}`
+      el.querySelector('.sm-tab-name').textContent = tab.docName
+      el.onclick = () => switchToTab(tab.id)
+
+      if (state.tabs.length > 1) {
+        const closeBtn = document.createElement('button')
+        closeBtn.className = 'sm-tab-close'
+        closeBtn.textContent = '×'
+        closeBtn.title = '关闭标签页 (⌘W)'
+        closeBtn.onclick = e => {
+          e.stopPropagation()
+          closeTab(tab.id)
+        }
+        el.appendChild(closeBtn)
+      }
+      bar.appendChild(el)
+    }
+    const addBtn = document.createElement('button')
+    addBtn.className = 'sm-tab-add'
+    addBtn.textContent = '+'
+    addBtn.title = '新建导图标签页 (⌘T)'
+    addBtn.onclick = () => createNewTab()
+    bar.appendChild(addBtn)
+  }
+
+  function switchToTab(tabId) {
+    if (tabId === state.activeTabId) return
+    syncActiveTabFromState()
+    const target = state.tabs.find(t => t.id === tabId)
+    if (!target) return
+    state.activeTabId = target.id
+    state.filePath = target.filePath
+    state.docName = target.docName
+    state.dirty = target.dirty
+    state.originalExtras = target.originalExtras || {}
+    state.mindMapData = target.mindMapData
+    if (state.mindMap && typeof state.mindMap.setFullData === 'function') {
+      if (target.mindMapData && target.mindMapData.root) {
+        state.mindMap.setFullData(target.mindMapData)
+      } else {
+        state.mindMap.setData(target.mindMapData)
+      }
+    }
+    updateTitleAndTopbar()
+  }
+
+  async function createNewTab(doc = null) {
+    syncActiveTabFromState()
+    const d = doc || (await api.newDocument())
+    const id = `tab-${tabSeq++}`
+    const tab = {
+      id,
+      filePath: d.filePath || null,
+      docName: d.name || `未命名 ${tabSeq - 1}`,
+      dirty: false,
+      originalExtras: extractExtras(d.data),
+      mindMapData: d.data
+    }
+    state.tabs.push(tab)
+    state.activeTabId = id
+    state.filePath = tab.filePath
+    state.docName = tab.docName
+    state.dirty = false
+    state.originalExtras = tab.originalExtras
+    state.mindMapData = tab.mindMapData
+    if (state.mindMap && typeof state.mindMap.setFullData === 'function') {
+      if (tab.mindMapData && tab.mindMapData.root) {
+        state.mindMap.setFullData(tab.mindMapData)
+      } else {
+        state.mindMap.setData(tab.mindMapData)
+      }
+    }
+    updateTitleAndTopbar()
+  }
+
+  function closeTab(tabId) {
+    if (state.tabs.length <= 1) return
+    const idx = state.tabs.findIndex(t => t.id === tabId)
+    if (idx === -1) return
+    state.tabs.splice(idx, 1)
+    if (state.activeTabId === tabId) {
+      const next = state.tabs[Math.max(0, idx - 1)]
+      state.activeTabId = null
+      switchToTab(next.id)
+    } else {
+      renderTabbar()
+    }
+  }
+
+  function setZenMode(on) {
+    state.zenMode = Boolean(on)
+    document.body.classList.toggle('sm-zen', state.zenMode)
+    const exitBtn = document.getElementById('siming-zen-exit')
+    if (exitBtn) exitBtn.style.display = state.zenMode ? 'block' : 'none'
+    if (state.zenMode && window.$store) {
+      window.$store.commit('setActiveSidebar', '')
+    }
+    setTimeout(() => {
+      if (state.mindMap && typeof state.mindMap.resize === 'function') {
+        state.mindMap.resize()
+      }
+    }, 60)
   }
 
   function showToast(msg, ms = 2600) {
@@ -54,9 +181,17 @@
   }
 
   function updateTitleAndTopbar() {
+    const anyDirty = state.dirty || state.tabs.some(t => t.dirty)
     const title = `思明 - ${state.docName}${state.dirty ? ' *' : ''}`
-    api.setWindowDirty(state.dirty, title)
+    api.setWindowDirty(anyDirty, title)
+    const curTab = state.tabs.find(t => t.id === state.activeTabId)
+    if (curTab) {
+      curTab.filePath = state.filePath
+      curTab.docName = state.docName
+      curTab.dirty = state.dirty
+    }
     renderTopbar()
+    renderTabbar()
   }
 
   function getCurrentFullData() {
@@ -83,9 +218,8 @@
   }
 
   async function handleNew() {
-    const doc = await api.newDocument()
-    loadDocumentIntoEditor(doc)
-    showToast('已新建空白导图')
+    await createNewTab()
+    showToast('已新建空白导图标签页')
   }
 
   async function handleOpen() {
@@ -95,7 +229,14 @@
       showToast(res.error || '打开文件失败', 4000)
       return
     }
-    loadDocumentIntoEditor(res)
+    const existing = state.tabs.find(t => t.filePath && t.filePath === res.filePath)
+    if (existing) {
+      switchToTab(existing.id)
+    } else if (!state.filePath && !state.dirty && state.tabs.length === 1) {
+      loadDocumentIntoEditor(res)
+    } else {
+      await createNewTab(res)
+    }
     showToast(`已打开：${res.name}`)
   }
 
@@ -105,7 +246,14 @@
       showToast(res.error || '打开文件失败', 4000)
       return
     }
-    loadDocumentIntoEditor(res)
+    const existing = state.tabs.find(t => t.filePath && t.filePath === res.filePath)
+    if (existing) {
+      switchToTab(existing.id)
+    } else if (!state.filePath && !state.dirty && state.tabs.length === 1) {
+      loadDocumentIntoEditor(res)
+    } else {
+      await createNewTab(res)
+    }
     showToast(`已打开：${res.name}`)
   }
 
@@ -933,11 +1081,12 @@
     addTool(center, 'formula', '公式', '插入数学公式', () => toggleSidebar('formulaSidebar'), activeSidebar === 'formulaSidebar')
     addTool(center, 'link', '链接', '超链接', () => emitBus('showNodeLink'))
 
-    // Right: Present, Format Inspector, AI, Cloud Sync, Zero-Outbound Shield
+    // Right: Zen, Present, Format Inspector, AI, Cloud Sync, Zero-Outbound Shield
     const right = document.createElement('div')
     right.className = 'sm-right'
 
     addTool(right, 'present', '演示', '演示模式', () => emitBus('enter_demonstrate'))
+    addTool(right, 'frame', '专注', 'XMind 专注模式 (Esc 退出)', () => setZenMode(!state.zenMode), state.zenMode)
     addTool(right, 'format', '格式', '打开/关闭右侧格式面板 (⌘\\)', toggleFormatInspector, isFormatOpen)
     addSep(right)
     addTool(right, 'ai', 'AI', 'AI 助手（默认关闭）', openAiModal)
@@ -964,7 +1113,19 @@
     if (isTyping) return
 
     const meta = e.metaKey || e.ctrlKey
-    if (meta && e.key.toLowerCase() === 'f') {
+    if (e.key === 'Escape' && state.zenMode) {
+      e.preventDefault()
+      setZenMode(false)
+    } else if (meta && e.key.toLowerCase() === 't') {
+      e.preventDefault()
+      createNewTab()
+    } else if (meta && e.key.toLowerCase() === 'w' && state.tabs.length > 1) {
+      e.preventDefault()
+      closeTab(state.activeTabId)
+    } else if (meta && e.key === '/') {
+      e.preventDefault()
+      emitBus('execCommand', 'TOGGLE_NODE_EXPAND')
+    } else if (meta && e.key.toLowerCase() === 'f') {
       e.preventDefault()
       emitBus('show_search')
     } else if (meta && e.key === '\\') {
@@ -1021,12 +1182,28 @@
     ])
     state.settings = settings
     state.lang = settings.language || 'zh'
+    const initialId = `tab-${tabSeq++}`
+    state.tabs = [
+      {
+        id: initialId,
+        filePath: initialDoc.filePath || null,
+        docName: initialDoc.name || '未命名',
+        dirty: false,
+        originalExtras: extractExtras(initialDoc.data),
+        mindMapData: initialDoc.data
+      }
+    ]
+    state.activeTabId = initialId
     state.filePath = initialDoc.filePath || null
     state.docName = initialDoc.name || '未命名'
     state.originalExtras = extractExtras(initialDoc.data)
     state.mindMapData = initialDoc.data
 
+    const zenExitBtn = document.getElementById('siming-zen-exit')
+    if (zenExitBtn) zenExitBtn.onclick = () => setZenMode(false)
+
     renderTopbar()
+    renderTabbar()
 
     if (window.$bus) {
       window.$bus.$on('app_inited', mindMap => {

@@ -5,7 +5,9 @@
       :title="$t('import.title')"
       :visible.sync="dialogVisible"
       width="350px"
-    >
+    
+    append-to-body
+  >
       <el-upload
         ref="upload"
         action="x"
@@ -38,7 +40,9 @@
       :visible.sync="xmindCanvasSelectDialogVisible"
       width="300px"
       :show-close="false"
-    >
+    
+    append-to-body
+  >
       <el-radio-group v-model="selectCanvas" class="canvasList">
         <el-radio
           v-for="(item, index) in canvasList"

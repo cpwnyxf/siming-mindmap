@@ -39,13 +39,162 @@ body.isDark #siming-topbar {
   border-bottom-color: hsla(0, 0%, 100%, 0.08);
 }
 
-#siming-editor-host {
+#siming-tabbar {
   position: fixed;
   top: 52px;
   left: 0;
   right: 0;
+  height: 32px;
+  background: #f1f5f9;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 10px;
+  gap: 4px;
+  z-index: 3900;
+  user-select: none;
+  overflow-x: auto;
+}
+
+body.isDark #siming-tabbar {
+  background: #1c1f23;
+  border-bottom-color: hsla(0, 0%, 100%, 0.08);
+}
+
+.sm-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 180px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  transition: background 0.12s, color 0.12s;
+}
+
+.sm-tab:hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: #1e293b;
+}
+
+.sm-tab.active {
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 500;
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+body.isDark .sm-tab {
+  color: #94a3b8;
+}
+
+body.isDark .sm-tab.active {
+  background: #262a2e;
+  color: #f8fafc;
+  border-color: hsla(0, 0%, 100%, 0.1);
+}
+
+.sm-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sm-tab-close:hover {
+  opacity: 1;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.sm-tab-add {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 2px;
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sm-tab-add:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+#siming-editor-host {
+  position: fixed;
+  top: 84px;
+  left: 0;
+  right: 0;
   bottom: 0;
   overflow: hidden;
+}
+
+body.sm-zen #siming-topbar,
+body.sm-zen #siming-tabbar,
+body.sm-zen .countContainer,
+body.sm-zen .navigatorContainer {
+  display: none !important;
+}
+
+body.sm-zen #siming-editor-host {
+  top: 0 !important;
+}
+
+#siming-zen-exit {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  z-index: 5500;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  color: #0f172a;
+  font-size: 12px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+
+/* Polished Element UI dialogs (XMind look) */
+.el-dialog {
+  border-radius: 12px !important;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22) !important;
+}
+
+.el-dialog__header {
+  padding: 14px 18px !important;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.el-dialog__title {
+  font-size: 14px !important;
+  font-weight: 600 !important;
 }
 
 #siming-editor-host > #app {
