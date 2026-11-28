@@ -8,7 +8,7 @@ const createFullData = () => {
         },
         "icon": ['priority_1'],
         "tag": ["标签1", "标签2"],
-        "hyperlink": "https://sxmind.cn/",
+        "hyperlink": "",
         "hyperlinkTitle": "思绪思维导图",
         "note": "思绪思维导图\n一个强大的思维导图工具",
         // 自定义位置
@@ -900,7 +900,7 @@ const data5 = {
 const richTextData = {
     "root": {
         "data": {
-            "text": "<a href='https://sxmind.cn/' target='_blank'>思绪思维导图</a>",
+            "text": "<a href='' target='_blank'>思绪思维导图</a>",
             "richText": true
         },
         "children": []

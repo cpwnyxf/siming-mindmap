@@ -104,13 +104,13 @@ function buildAppMenu(): void {
     {
       label: '编辑',
       submenu: [
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { label: '撤销', accelerator: 'CmdOrCtrl+Z', click: () => sendMenuCommand('edit:undo') },
+        { label: '重做', accelerator: 'CmdOrCtrl+Shift+Z', click: () => sendMenuCommand('edit:redo') },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '复制' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' }
+        { label: '剪切', accelerator: 'CmdOrCtrl+X', click: () => sendMenuCommand('edit:cut') },
+        { label: '复制', accelerator: 'CmdOrCtrl+C', click: () => sendMenuCommand('edit:copy') },
+        { label: '粘贴', accelerator: 'CmdOrCtrl+V', click: () => sendMenuCommand('edit:paste') },
+        { label: '全选', accelerator: 'CmdOrCtrl+A', click: () => sendMenuCommand('edit:selectAll') }
       ]
     },
     {

@@ -1128,7 +1128,10 @@
       b.className = `sm-tool-btn ${isActive ? 'active' : ''}`
       b.title = title
       b.innerHTML = `${ICONS[iconKey]}<span class="sm-tool-label">${label}</span>`
-      b.onclick = onClick
+      b.onclick = e => {
+        if (e.currentTarget && typeof e.currentTarget.blur === 'function') e.currentTarget.blur()
+        onClick(e)
+      }
       container.appendChild(b)
     }
 
@@ -1207,6 +1210,24 @@
     } else if (meta && e.key === '\\') {
       e.preventDefault()
       toggleFormatInspector()
+    } else if (meta && e.key === ']') {
+      e.preventDefault()
+      emitBus('execCommand', 'ADD_GENERALIZATION')
+    } else if (meta && e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault()
+      emitBus('createAssociativeLine')
+    } else if (meta && e.shiftKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault()
+      emitBus('showNodeNote')
+    } else if (meta && !e.shiftKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault()
+      emitBus('execCommand', 'ADD_OUTER_FRAME')
+    } else if (meta && !e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault()
+      if (state.mindMap && state.mindMap.renderer) {
+        state.mindMap.renderer.copy()
+        state.mindMap.renderer.paste()
+      }
     } else if (meta && e.key === '0') {
       e.preventDefault()
       if (state.mindMap && state.mindMap.view) state.mindMap.view.fit()
@@ -1301,8 +1322,36 @@
       window.initApp()
     }
 
+    function isInTextInput() {
+      const el = document.activeElement
+      return Boolean(
+        el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.isContentEditable)
+      )
+    }
+
     api.onMenuCommand((cmd, arg) => {
-      if (cmd === 'new') handleNew()
+      if (cmd === 'edit:undo') {
+        if (isInTextInput()) document.execCommand('undo')
+        else emitBus('execCommand', 'BACK')
+      } else if (cmd === 'edit:redo') {
+        if (isInTextInput()) document.execCommand('redo')
+        else emitBus('execCommand', 'FORWARD')
+      } else if (cmd === 'edit:cut') {
+        if (isInTextInput()) document.execCommand('cut')
+        else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.cut()
+      } else if (cmd === 'edit:copy') {
+        if (isInTextInput()) document.execCommand('copy')
+        else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.copy()
+      } else if (cmd === 'edit:paste') {
+        if (isInTextInput()) document.execCommand('paste')
+        else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.paste()
+      } else if (cmd === 'edit:selectAll') {
+        if (isInTextInput()) document.execCommand('selectAll')
+        else emitBus('execCommand', 'SELECT_ALL')
+      } else if (cmd === 'new') handleNew()
       else if (cmd === 'open') handleOpen()
       else if (cmd === 'openFilePath' && typeof arg === 'string') handleOpenPath(arg)
       else if (cmd === 'save') handleSave(false)

@@ -369,6 +369,49 @@ export default {
         },
         openRealtimeRenderOnNodeTextEdit: true,
         enableAutoEnterTextEditWhenKeydown: true,
+        autoEmptyTextWhenKeydownEnterEdit: true,
+        selectTextOnEnterEditText: false,
+        createNewNodeBehavior: 'default',
+        mousewheelAction: 'move',
+        customCheckEnableShortcut: e => {
+          if (
+            document.querySelector('.sm-modal-mask') ||
+            document.querySelector('.el-dialog__wrapper[style*="display: block"]')
+          ) {
+            return false
+          }
+          const t = e.target
+          if (!t) return true
+          if (t === document.body) return true
+          if (t.classList && (t.classList.contains('smm-node-edit-wrap') || t.classList.contains('ql-editor'))) {
+            return true
+          }
+          if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) {
+            return false
+          }
+          return true
+        },
+        customHandleMousewheel: e => {
+          e.preventDefault()
+          if (!this.mindMap || !this.mindMap.view) return
+          const isComposing = this.mindMap.richText && this.mindMap.richText.isCompositing
+          if (isComposing) return
+          // Normalize delta across pixel / line / page modes
+          const mult = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1
+          const dx = e.deltaX * mult
+          const dy = e.deltaY * mult
+          if (e.ctrlKey || e.metaKey) {
+            // macOS Trackpad pinch-to-zoom (fires wheel with ctrlKey=true) or Cmd+wheel
+            const { x: cx, y: cy } = this.mindMap.toPos(e.clientX, e.clientY)
+            const curScale = this.mindMap.view.scale
+            const factor = Math.exp(-dy * 0.008)
+            const nextScale = Math.max(0.2, Math.min(4, curScale * factor))
+            this.mindMap.view.setScale(nextScale, cx, cy)
+          } else {
+            // macOS Trackpad 2-finger smooth 360-degree pan
+            this.mindMap.view.translateXY(-dx, -dy)
+          }
+        },
         demonstrateConfig: {
           openBlankMode: false
         },

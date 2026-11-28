@@ -54,6 +54,9 @@ class Command {
     this.mindMap.keyCommand.addShortcut('Control+y', () => {
       this.mindMap.execCommand('FORWARD')
     })
+    this.mindMap.keyCommand.addShortcut('Control+Shift+z', () => {
+      this.mindMap.execCommand('FORWARD')
+    })
   }
 
   //  执行命令

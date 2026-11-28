@@ -12,8 +12,8 @@ const store = new Vuex.Store({
       isZenMode: false, // 是否是禅模式
       // 是否开启节点富文本
       openNodeRichText: true,
-      // 鼠标行为
-      useLeftKeySelectionRightKeyDrag: false,
+      // 鼠标行为（XMind Mac：左键框选，双指触控板平移/捏合缩放，右键拖动画布）
+      useLeftKeySelectionRightKeyDrag: true,
       // 是否显示滚动条
       isShowScrollbar: false,
       // 是否是暗黑模式

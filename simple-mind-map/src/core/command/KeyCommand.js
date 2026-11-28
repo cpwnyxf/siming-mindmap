@@ -111,6 +111,14 @@ export default class KeyCommand {
 
   // 按键事件
   onKeydown(e) {
+    // 中文输入法组合期间绝不拦截 Enter / Tab / Esc / 方向键
+    if (
+      e.isComposing ||
+      e.keyCode === 229 ||
+      (this.mindMap.richText && this.mindMap.richText.isCompositing)
+    ) {
+      return
+    }
     const {
       enableShortcutOnlyWhenMouseInSvg,
       beforeShortcutRun,

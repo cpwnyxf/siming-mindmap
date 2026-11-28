@@ -388,12 +388,23 @@ class Render {
     this.mindMap.keyCommand.addShortcut('Insert', () => {
       this.mindMap.execCommand('INSERT_CHILD_NODE')
     })
-    // 插入同级节点
+    // 插入同级节点（XMind：根节点按 Enter 直接创建子主题）
     this.mindMap.keyCommand.addShortcut('Enter', () => {
-      this.mindMap.execCommand('INSERT_NODE')
+      if (this.activeNodeList.length === 1 && this.activeNodeList[0].isRoot) {
+        this.mindMap.execCommand('INSERT_CHILD_NODE')
+      } else {
+        this.mindMap.execCommand('INSERT_NODE')
+      }
     })
-    // 插入父节点
-    this.mindMap.keyCommand.addShortcut('Shift+Tab', () => {
+    // 在上方插入同级节点（XMind：Shift+Enter）
+    this.mindMap.keyCommand.addShortcut('Shift+Enter', () => {
+      if (this.activeNodeList.length === 1 && !this.activeNodeList[0].isRoot) {
+        this.mindMap.execCommand('INSERT_NODE')
+        this.mindMap.execCommand('UP_NODE')
+      }
+    })
+    // 插入父节点（XMind：⌘+Enter，同时保留 Shift+Tab）
+    this.mindMap.keyCommand.addShortcut('Shift+Tab|Control+Enter', () => {
       this.mindMap.execCommand('INSERT_PARENT_NODE')
     })
     // 插入概要
@@ -426,12 +437,12 @@ class Render {
     this.mindMap.keyCommand.addShortcut('Control+l', () => {
       this.mindMap.execCommand('RESET_LAYOUT')
     })
-    // 上移节点
-    this.mindMap.keyCommand.addShortcut('Control+Up', () => {
+    // 上移节点（XMind Mac：Option+Up，兼容 Control+Up）
+    this.mindMap.keyCommand.addShortcut('Control+Up|Alt+Up', () => {
       this.mindMap.execCommand('UP_NODE')
     })
-    // 下移节点
-    this.mindMap.keyCommand.addShortcut('Control+Down', () => {
+    // 下移节点（XMind Mac：Option+Down，兼容 Control+Down）
+    this.mindMap.keyCommand.addShortcut('Control+Down|Alt+Down', () => {
       this.mindMap.execCommand('DOWN_NODE')
     })
     // 复制节点
@@ -445,10 +456,6 @@ class Render {
     // 粘贴节点
     this.mindMap.keyCommand.addShortcut('Control+v', () => {
       this.paste()
-    })
-    // 根节点居中显示
-    this.mindMap.keyCommand.addShortcut('Control+Enter', () => {
-      this.setRootNodeCenter()
     })
   }
 

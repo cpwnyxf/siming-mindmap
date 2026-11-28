@@ -147,17 +147,27 @@ export default class TextEdit {
     window.removeEventListener('keydown', this.onKeydown)
   }
 
-  // 按键事件
+  // 按键事件（XMind Mac：选中单节点直接打字/中文输入法，不吃首字）
   onKeydown(e) {
-    if (e.target !== document.body) return
+    const target = e.target
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return
+    }
+    if (document.querySelector('.sm-modal-mask') || document.querySelector('.el-dialog__wrapper[style*="display: block"]')) {
+      return
+    }
+    if (this.isShowTextEdit()) return
     const activeNodeList = this.mindMap.renderer.activeNodeList
-    if (activeNodeList.length <= 0 || activeNodeList.length > 1) return
+    if (activeNodeList.length !== 1) return
     const node = activeNodeList[0]
-    // 当正在输入中文或英文或数字时，如果没有按下组合键，那么自动进入文本编辑模式
     if (node && this.checkIsAutoEnterTextEditKey(e)) {
-      // 忽略第一个键值，避免中文输入法时进入编辑会导致第一个键值变成字母的问题
-      // 带来的问题是按的第一下纯粹是进入文本编辑，但没有变成输入
-      e.preventDefault()
+      // 不再调用 e.preventDefault()，同步聚焦编辑器让首个英文/中文拼音原样落入编辑框
       this.show({
         node,
         e,
@@ -167,23 +177,29 @@ export default class TextEdit {
     }
   }
 
-  // 判断是否是自动进入文本编模式的按钮
+  // 判断是否是自动进入文本编辑模式的按键（支持英文字母、数字、标点、Shift字符与中文输入法 229）
   checkIsAutoEnterTextEditKey(e) {
-    const keyCode = e.keyCode
-    return (
-      (keyCode === 229 ||
-        (keyCode >= 65 && keyCode <= 90) ||
-        (keyCode >= 48 && keyCode <= 57)) &&
-      !this.mindMap.keyCommand.hasCombinationKey(e)
-    )
+    if (e.ctrlKey || e.metaKey || e.altKey) return false
+    if (e.keyCode === 229 || e.isComposing) return true
+    if (typeof e.key === 'string' && e.key.length === 1 && e.key !== ' ') {
+      return true
+    }
+    return false
   }
 
-  //  注册临时快捷键
+  //  注册临时快捷键（编辑态：Enter 确认结束，Tab 确认并顺手新建子节点，Esc 退出）
   registerTmpShortcut() {
     this.mindMap.keyCommand.addShortcut('Enter', () => {
       this.hideEditTextBox()
     })
     this.mindMap.keyCommand.addShortcut('Tab', () => {
+      const editingNode = this.getCurrentEditNode()
+      this.hideEditTextBox()
+      if (editingNode) {
+        this.mindMap.execCommand('INSERT_CHILD_NODE', false, [editingNode])
+      }
+    })
+    this.mindMap.keyCommand.addShortcut('Escape', () => {
       this.hideEditTextBox()
     })
   }
@@ -206,61 +222,58 @@ export default class TextEdit {
     }
   }
 
-  // 显示文本编辑框
-  // isInserting：是否是刚创建的节点
-  // isFromKeyDown：是否是在按键事件进入的编辑
-  async show({
+  // 显示文本编辑框（当无异步 beforeTextEdit 时同步执行，确保中文输入法首键直接落入焦点）
+  show({
     node,
     isInserting = false,
     isFromKeyDown = false,
     isFromScale = false
   }) {
-    // 使用了自定义节点内容那么不响应编辑事件
     if (node.isUseCustomNodeContent()) {
       return
     }
-    // 如果有正在编辑中的节点，那么先结束它
     const currentEditNode = this.getCurrentEditNode()
     if (currentEditNode) {
       this.hideEditTextBox()
     }
     const { beforeTextEdit, openRealtimeRenderOnNodeTextEdit } =
       this.mindMap.opt
-    if (typeof beforeTextEdit === 'function') {
-      let isShow = false
-      try {
-        isShow = await beforeTextEdit(node, isInserting)
-      } catch (error) {
-        isShow = false
-        this.mindMap.opt.errorHandler(ERROR_TYPES.BEFORE_TEXT_EDIT_ERROR, error)
+    const openNow = () => {
+      const { offsetLeft, offsetTop } = checkNodeOuter(this.mindMap, node)
+      this.mindMap.view.translateXY(offsetLeft, offsetTop)
+      const g = node._textData.node
+      if (openRealtimeRenderOnNodeTextEdit) {
+        g.show()
       }
-      if (!isShow) return
+      const rect = g.node.getBoundingClientRect()
+      if (openRealtimeRenderOnNodeTextEdit) {
+        g.hide()
+      }
+      const params = {
+        node,
+        rect,
+        isInserting,
+        isFromKeyDown,
+        isFromScale
+      }
+      if (this.mindMap.richText) {
+        this.mindMap.richText.showEditText(params)
+        return
+      }
+      this.currentNode = node
+      this.showEditTextBox(params)
     }
-    const { offsetLeft, offsetTop } = checkNodeOuter(this.mindMap, node)
-    this.mindMap.view.translateXY(offsetLeft, offsetTop)
-    const g = node._textData.node
-    // 需要先显示，不然宽高获取到的可能是0
-    if (openRealtimeRenderOnNodeTextEdit) {
-      g.show()
-    }
-    const rect = g.node.getBoundingClientRect()
-    // 如果开启了大小实时更新，那么直接隐藏节点原文本
-    if (openRealtimeRenderOnNodeTextEdit) {
-      g.hide()
-    }
-    const params = {
-      node,
-      rect,
-      isInserting,
-      isFromKeyDown,
-      isFromScale
-    }
-    if (this.mindMap.richText) {
-      this.mindMap.richText.showEditText(params)
+    if (typeof beforeTextEdit === 'function') {
+      Promise.resolve(beforeTextEdit(node, isInserting))
+        .then(isShow => {
+          if (isShow) openNow()
+        })
+        .catch(error => {
+          this.mindMap.opt.errorHandler(ERROR_TYPES.BEFORE_TEXT_EDIT_ERROR, error)
+        })
       return
     }
-    this.currentNode = node
-    this.showEditTextBox(params)
+    openNow()
   }
 
   // 当openRealtimeRenderOnNodeTextEdit配置更新后需要更新编辑框样式
