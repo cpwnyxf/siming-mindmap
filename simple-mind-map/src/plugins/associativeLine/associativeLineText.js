@@ -1,4 +1,4 @@
-import { Rect, Text } from '@svgdotjs/svg.js'
+import { Line, Rect, Text } from '@svgdotjs/svg.js'
 import {
   getStrWithBrFromHtml,
   focusInput,
@@ -207,7 +207,7 @@ function renderText(str, path, text, node, toNode) {
     text.add(bgRect)
     bgRect.back()
   }
-  updateTextPos(path, text)
+  this.updateTextPos(path, text)
 }
 
 // 给文本设置样式（暗色模式下自动提亮低对比度深灰文字）
@@ -237,13 +237,112 @@ function styleText(textNode, node, toNode) {
     })
 }
 
-// 更新关联线文字位置
+// 收集画布中所有可见节点的包围盒，用于关联线标签自动避让
+function collectNodeRects(mindMap) {
+  const rects = []
+  if (!mindMap || !mindMap.renderer || !mindMap.renderer.root) return rects
+  const walk = node => {
+    if (!node) return
+    if (typeof node.left === 'number' && typeof node.top === 'number' && node.width > 0 && node.height > 0) {
+      rects.push({
+        left: node.left - 6,
+        top: node.top - 4,
+        right: node.left + node.width + 6,
+        bottom: node.top + node.height + 4
+      })
+    }
+    if (node.getData && node.getData('expand') === false) return
+    if (Array.isArray(node.children)) {
+      node.children.forEach(walk)
+    }
+  }
+  walk(mindMap.renderer.root)
+  return rects
+}
+
+function calcOverlapArea(x, y, w, h, rects) {
+  const r = x + w
+  const b = y + h
+  let total = 0
+  for (let i = 0; i < rects.length; i++) {
+    const n = rects[i]
+    const ox = Math.min(r, n.right) - Math.max(x, n.left)
+    if (ox <= 0) continue
+    const oy = Math.min(b, n.bottom) - Math.max(y, n.top)
+    if (oy <= 0) continue
+    total += ox * oy
+  }
+  return total
+}
+
+// 更新关联线文字位置（带实时节点碰撞检测：若遮挡周围节点，自动寻找最近空白处并用虚线牵引）
 function updateTextPos(path, text) {
   let pathLength = path.length()
   let centerPoint = path.pointAt(pathLength / 2)
+  // 清除旧的牵引虚线
+  const oldLeader = text.remember('leaderLine')
+  if (oldLeader) {
+    oldLeader.remove()
+    text.forget('leaderLine')
+  }
   let { width: textWidth, height: textHeight } = text.bbox()
-  text.x(centerPoint.x - textWidth / 2)
-  text.y(centerPoint.y - textHeight / 2)
+  let bestX = centerPoint.x - textWidth / 2
+  let bestY = centerPoint.y - textHeight / 2
+
+  const nodeRects = collectNodeRects(this.mindMap)
+  if (nodeRects.length > 0 && textWidth > 0 && textHeight > 0) {
+    let bestOverlap = calcOverlapArea(bestX, bestY, textWidth, textHeight, nodeRects)
+    if (bestOverlap > 0) {
+      let bestScore = bestOverlap * 100
+      const radii = [40, 80, 125, 175, 230, 290, 360]
+      const dirs = [
+        [0, -1], [0, 1], [-1, 0], [1, 0],
+        [-0.85, -0.52], [-0.85, 0.52], [0.85, -0.52], [0.85, 0.52],
+        [-0.52, -0.85], [-0.52, 0.85], [0.52, -0.85], [0.52, 0.85]
+      ]
+      let foundZero = false
+      for (const rad of radii) {
+        for (const [dx, dy] of dirs) {
+          const cx = centerPoint.x + dx * rad - textWidth / 2
+          const cy = centerPoint.y + dy * rad - textHeight / 2
+          const ov = calcOverlapArea(cx, cy, textWidth, textHeight, nodeRects)
+          const score = ov * 100 + rad * 0.5
+          if (score < bestScore) {
+            bestScore = score
+            bestOverlap = ov
+            bestX = cx
+            bestY = cy
+          }
+          if (ov === 0) {
+            foundZero = true
+            break
+          }
+        }
+        if (foundZero) break
+      }
+    }
+  }
+
+  text.x(bestX)
+  text.y(bestY)
+
+  // 如果标签为了避让节点发生了明显偏移，画一条细虚线牵引回曲线中点
+  const labelCx = bestX + textWidth / 2
+  const labelCy = bestY + textHeight / 2
+  const shiftDist = Math.hypot(labelCx - centerPoint.x, labelCy - centerPoint.y)
+  if (shiftDist > 24 && this.associativeLineDraw) {
+    const isDarkUi = document.body.classList.contains('isDark')
+    const leader = new Line()
+      .plot(centerPoint.x, centerPoint.y, labelCx, labelCy)
+      .stroke({
+        color: isDarkUi ? 'rgba(96, 165, 250, 0.55)' : 'rgba(37, 99, 235, 0.45)',
+        width: 1.2,
+        dasharray: '3,3'
+      })
+    this.associativeLineDraw.add(leader)
+    leader.back()
+    text.remember('leaderLine', leader)
+  }
 }
 
 export default {
