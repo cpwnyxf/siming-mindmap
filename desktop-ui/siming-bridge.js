@@ -292,7 +292,21 @@
     showToast(`已打开：${res.name}`)
   }
 
+  let lastSaveTriggerAt = 0
+
   async function handleSave(asNew = false) {
+    const now = Date.now()
+    if (now - lastSaveTriggerAt < 250) return
+    lastSaveTriggerAt = now
+    // Flush any active node or associative-line text edit before reading data
+    if (state.mindMap && state.mindMap.renderer && state.mindMap.renderer.textEdit) {
+      if (state.mindMap.renderer.textEdit.isShowTextEdit()) {
+        state.mindMap.renderer.textEdit.hideEditTextBox()
+      }
+    }
+    if (state.mindMap && state.mindMap.associativeLine && state.mindMap.associativeLine.showTextEdit) {
+      state.mindMap.associativeLine.hideEditTextBox()
+    }
     const data = getCurrentFullData()
     const res = asNew
       ? await api.saveAsDocument({ data, defaultName: state.docName })
@@ -1177,6 +1191,14 @@
 
   // XMind-style Mac keyboard shortcuts
   window.addEventListener('keydown', e => {
+    const meta = e.metaKey || e.ctrlKey
+    // Cmd+S / Cmd+Shift+S always saves immediately (even while editing a node!)
+    if (meta && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      handleSave(Boolean(e.shiftKey))
+      return
+    }
+
     const target = e.target
     const isTyping =
       target &&
@@ -1184,8 +1206,6 @@
         target.tagName === 'TEXTAREA' ||
         target.isContentEditable)
     if (isTyping) return
-
-    const meta = e.metaKey || e.ctrlKey
     if (e.key === 'Escape' && state.zenMode) {
       e.preventDefault()
       setZenMode(false)
@@ -1334,22 +1354,22 @@
 
     api.onMenuCommand((cmd, arg) => {
       if (cmd === 'edit:undo') {
-        if (isInTextInput()) document.execCommand('undo')
+        if (isInTextInput()) api.nativeEdit('undo')
         else emitBus('execCommand', 'BACK')
       } else if (cmd === 'edit:redo') {
-        if (isInTextInput()) document.execCommand('redo')
+        if (isInTextInput()) api.nativeEdit('redo')
         else emitBus('execCommand', 'FORWARD')
       } else if (cmd === 'edit:cut') {
-        if (isInTextInput()) document.execCommand('cut')
+        if (isInTextInput()) api.nativeEdit('cut')
         else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.cut()
       } else if (cmd === 'edit:copy') {
-        if (isInTextInput()) document.execCommand('copy')
+        if (isInTextInput()) api.nativeEdit('copy')
         else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.copy()
       } else if (cmd === 'edit:paste') {
-        if (isInTextInput()) document.execCommand('paste')
+        if (isInTextInput()) api.nativeEdit('paste')
         else if (state.mindMap && state.mindMap.renderer) state.mindMap.renderer.paste()
       } else if (cmd === 'edit:selectAll') {
-        if (isInTextInput()) document.execCommand('selectAll')
+        if (isInTextInput()) api.nativeEdit('selectAll')
         else emitBus('execCommand', 'SELECT_ALL')
       } else if (cmd === 'new') handleNew()
       else if (cmd === 'open') handleOpen()

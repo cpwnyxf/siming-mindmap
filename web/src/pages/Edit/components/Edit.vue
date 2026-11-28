@@ -372,6 +372,7 @@ export default {
         autoEmptyTextWhenKeydownEnterEdit: true,
         selectTextOnEnterEditText: false,
         createNewNodeBehavior: 'default',
+        textAutoWrapWidth: 260,
         mousewheelAction: 'move',
         customCheckEnableShortcut: e => {
           if (

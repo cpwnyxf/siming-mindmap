@@ -1,4 +1,4 @@
-import { Text } from '@svgdotjs/svg.js'
+import { Rect, Text } from '@svgdotjs/svg.js'
 import {
   getStrWithBrFromHtml,
   focusInput,
@@ -46,7 +46,7 @@ function showEditTextBox(g) {
   if (!this.textEditNode) {
     this.textEditNode = document.createElement('div')
     this.textEditNode.className = ASSOCIATIVE_LINE_TEXT_EDIT_WRAP
-    this.textEditNode.style.cssText = `position:fixed;box-sizing: border-box;background-color:#fff;box-shadow: 0 0 20px rgba(0,0,0,.5);padding: 3px 5px;margin-left: -5px;margin-top: -3px;outline: none; word-break: break-all;`
+    this.textEditNode.style.cssText = `position:fixed;box-sizing:border-box;border-radius:6px;padding:4px 8px;margin-left:-8px;margin-top:-4px;outline:none;word-break:break-word;max-width:220px;`
     this.textEditNode.setAttribute('contenteditable', true)
     this.textEditNode.addEventListener('keyup', e => {
       e.stopPropagation()
@@ -57,6 +57,13 @@ function showEditTextBox(g) {
     const targetNode = this.mindMap.opt.customInnerElsAppendTo || document.body
     targetNode.appendChild(this.textEditNode)
   }
+  const isDarkUi = document.body.classList.contains('isDark')
+  this.textEditNode.style.backgroundColor = isDarkUi ? '#262b31' : '#ffffff'
+  this.textEditNode.style.color = isDarkUi ? '#f1f5f9' : '#1e293b'
+  this.textEditNode.style.border = isDarkUi ? '1px solid #475569' : '1px solid #cbd5e1'
+  this.textEditNode.style.boxShadow = isDarkUi
+    ? '0 6px 20px rgba(0,0,0,0.45)'
+    : '0 6px 20px rgba(15,23,42,0.16)'
   let [, , , node, toNode] = this.activeLine
   let {
     associativeLineTextFontSize,
@@ -150,17 +157,29 @@ function getText(node, toNode) {
   return obj[toNode.getData('uid')] || ''
 }
 
-// 渲染关联线文字
+// 渲染关联线文字（带 XMind 风格高对比度胶囊底色 + 自动换行）
 function renderText(str, path, text, node, toNode) {
   if (!str) return
   let { associativeLineTextFontSize, associativeLineTextLineHeight } =
     this.getStyleConfig(node, toNode)
   text.clear()
-  let textArr = str.replace(/\n$/g, '').split(/\n/gim)
+  // 按约 16 个中文字符宽度自动折行，防止单行过长遮挡周围节点
+  const maxCharsPerLine = 16
+  const rawLines = str.replace(/\n$/g, '').split(/\n/gim)
+  const textArr = []
+  rawLines.forEach(line => {
+    if (!line || line.length <= maxCharsPerLine) {
+      textArr.push(line)
+      return
+    }
+    for (let i = 0; i < line.length; i += maxCharsPerLine) {
+      textArr.push(line.slice(i, i + maxCharsPerLine))
+    }
+  })
+  const textNodes = []
   textArr.forEach((item, index) => {
-    // 避免尾部的空行不占宽度，导致文本编辑框定位异常的问题
     if (item === '') {
-      item = '﻿'
+      item = '\uFEFF'
     }
     let textNode = new Text().text(item)
     textNode.y(
@@ -168,20 +187,49 @@ function renderText(str, path, text, node, toNode) {
     )
     this.styleText(textNode, node, toNode)
     text.add(textNode)
+    textNodes.push(textNode)
   })
+  // 在文字背后加一层圆角胶囊背景，避免暗色背景看不清或与连线/节点文字打架
+  const box = text.bbox()
+  if (box.width > 0 && box.height > 0) {
+    const isDarkUi = document.body.classList.contains('isDark')
+    const padX = 7
+    const padY = 4
+    const bgRect = new Rect()
+      .size(box.width + padX * 2, box.height + padY * 2)
+      .radius(5)
+      .move(box.x - padX, box.y - padY)
+      .fill(isDarkUi ? 'rgba(30, 35, 42, 0.94)' : 'rgba(255, 255, 255, 0.94)')
+      .stroke({
+        color: isDarkUi ? 'rgba(148, 163, 184, 0.35)' : 'rgba(15, 23, 42, 0.14)',
+        width: 1
+      })
+    text.add(bgRect)
+    bgRect.back()
+  }
   updateTextPos(path, text)
 }
 
-// 给文本设置样式
+// 给文本设置样式（暗色模式下自动提亮低对比度深灰文字）
 function styleText(textNode, node, toNode) {
   let {
     associativeLineTextColor,
     associativeLineTextFontSize,
     associativeLineTextFontFamily
   } = this.getStyleConfig(node, toNode)
+  const isDarkUi = document.body.classList.contains('isDark')
+  let finalColor = associativeLineTextColor
+  if (
+    isDarkUi &&
+    (!finalColor ||
+      /rgb\(\s*(?:[0-9]|[1-8][0-9]|9[0-9]|1[01][0-9])\s*,/i.test(finalColor) ||
+      /^#(?:0|1|2|3|4|5)/i.test(finalColor))
+  ) {
+    finalColor = '#e2e8f0'
+  }
   textNode
     .fill({
-      color: associativeLineTextColor
+      color: finalColor
     })
     .css({
       'font-family': associativeLineTextFontFamily,

@@ -7,22 +7,35 @@ export const getAssociativeLineTargetIndex = (node, toNode) => {
   })
 }
 
-// 计算贝塞尔曲线的控制点
+// 计算贝塞尔曲线的控制点（节点过近时自动向外弓出，避免关联线与文字重叠）
 export const computeCubicBezierPathPoints = (x1, y1, x2, y2) => {
-  const min = 5
-  let cx1 = x1 + (x2 - x1) / 2
+  const min = 18
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const dist = Math.hypot(dx, dy)
+  let cx1 = x1 + dx / 2
   let cy1 = y1
   let cx2 = cx1
   let cy2 = y2
-  if (Math.abs(x1 - x2) <= min) {
-    cx1 = x1 + (y2 - y1) / 2
+  if (Math.abs(dx) <= min) {
+    const bow = Math.max(95, Math.abs(dy) * 0.65)
+    cx1 = x1 + bow
     cx2 = cx1
-  }
-  if (Math.abs(y1 - y2) <= min) {
+  } else if (Math.abs(dy) <= min) {
+    const bow = Math.max(85, Math.abs(dx) * 0.5)
     cx1 = x1
-    cy1 = y1 - (x2 - x1) / 2
+    cy1 = y1 - bow
     cx2 = x2
     cy2 = cy1
+  } else if (dist < 180) {
+    // 两个节点斜向过近时，沿法线方向自动向外撑开至少 85px
+    const nx = -dy / dist
+    const ny = dx / dist
+    const bow = Math.max(85, (180 - dist) * 0.7)
+    cx1 = x1 + dx * 0.25 + nx * bow
+    cy1 = y1 + dy * 0.25 + ny * bow
+    cx2 = x1 + dx * 0.75 + nx * bow
+    cy2 = y1 + dy * 0.75 + ny * bow
   }
   return [
     {

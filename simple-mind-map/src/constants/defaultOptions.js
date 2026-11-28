@@ -49,8 +49,8 @@ export const defaultOpt = {
               hide(){}
           }
       */
-  // 达到该宽度文本自动换行
-  textAutoWrapWidth: 500,
+  // 达到该宽度文本自动换行（对齐 XMind 舒适阅读宽度）
+  textAutoWrapWidth: 260,
   // 自定义鼠标滚轮事件处理
   // 可以传一个函数，回调参数为事件对象
   customHandleMousewheel: null,

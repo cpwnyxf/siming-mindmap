@@ -47,6 +47,11 @@ const simingAPI = {
   // Security & Network Audit
   getNetworkAudit: () => ipcRenderer.invoke('security:audit'),
 
+  // Native Chromium edit actions (works reliably inside Quill / inputs / contenteditable)
+  nativeEdit: (action: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll') =>
+    ipcRenderer.send('edit:native', action),
+  readClipboardText: () => ipcRenderer.invoke('clipboard:readText'),
+
   // Native menu command listener
   onMenuCommand: (cb: (command: string, arg?: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, command: string, arg?: unknown) => {

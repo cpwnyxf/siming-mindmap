@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu } from 'electron'
 import path from 'node:path'
 import { runAiPreview, type AiRequestInput } from './services/aiService'
 import { detectCloudDrives, listSmmInDir, syncCloudFolderNow } from './services/cloudDriveService'
@@ -312,6 +312,20 @@ function registerIpcHandlers(): void {
 
   // Security Audit
   ipcMain.handle('security:audit', () => getNetworkAuditSnapshot())
+
+  // Native Chromium WebContents edit actions (reliable copy/paste/cut/undo/redo inside inputs & Quill)
+  ipcMain.on('edit:native', (event, action: string) => {
+    const wc = event.sender
+    if (!wc || wc.isDestroyed()) return
+    if (action === 'undo') wc.undo()
+    else if (action === 'redo') wc.redo()
+    else if (action === 'cut') wc.cut()
+    else if (action === 'copy') wc.copy()
+    else if (action === 'paste') wc.paste()
+    else if (action === 'selectAll') wc.selectAll()
+  })
+
+  ipcMain.handle('clipboard:readText', () => clipboard.readText())
 }
 
 // macOS file association: double-clicking a .smm file
