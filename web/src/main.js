@@ -32,6 +32,7 @@ const initApp = () => {
 if (window.takeOverApp) {
   window.initApp = initApp
   window.$bus = bus
+  window.$store = store
 } else {
   initApp()
 }

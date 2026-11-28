@@ -1,21 +1,6 @@
 <template>
   <div class="navigatorContainer customScrollbar" :class="{ isDark: isDark }">
     <div class="item">
-      <el-select
-        v-model="lang"
-        size="small"
-        style="width: 100px"
-        @change="onLangChange"
-      >
-        <el-option
-          v-for="item in langList"
-          :key="item.value"
-          :label="item.name"
-          :value="item.value"
-        />
-      </el-select>
-    </div>
-    <div class="item">
       <el-tooltip
         effect="dark"
         :content="$t('navigatorToolbar.backToRoot')"
@@ -93,36 +78,9 @@
       <Demonstrate :isDark="isDark" :mindMap="mindMap"></Demonstrate>
     </div>
     <div class="item">
-      <el-dropdown @command="handleCommand">
-        <div class="btn el-icon-more"></div>
-        <el-dropdown-menu slot="dropdown">
-          <el-dropdown-item command="shortcutKey">
-            <span class="iconfont iconjianpan"></span>
-            {{ $t('navigatorToolbar.shortcutKeys') }}
-          </el-dropdown-item>
-          <el-dropdown-item command="aiChat">
-            <span class="iconfont iconAIshengcheng"></span>
-            {{ $t('navigatorToolbar.ai') }}
-          </el-dropdown-item>
-          <el-dropdown-item command="client">
-            <span class="iconfont iconxiazai"></span>
-            {{ $t('navigatorToolbar.downloadClient') }}
-          </el-dropdown-item>
-          <el-dropdown-item command="github">
-            <span class="iconfont icongithub"></span>
-            Github
-          </el-dropdown-item>
-          <el-dropdown-item command="site">
-            <span class="iconfont iconwangzhan"></span>
-            {{ $t('navigatorToolbar.site') }}
-          </el-dropdown-item>
-          <el-dropdown-item disabled
-            >{{ $t('navigatorToolbar.current') }}v{{
-              version
-            }}</el-dropdown-item
-          >
-        </el-dropdown-menu>
-      </el-dropdown>
+      <el-tooltip effect="dark" content="快捷键一览" placement="top">
+        <div class="btn iconfont iconjianpan" @click="handleCommand('shortcutKey')"></div>
+      </el-tooltip>
     </div>
   </div>
 </template>

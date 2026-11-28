@@ -94,6 +94,7 @@ export default {
 
 <style lang="less" scoped>
 .sidebarTriggerContainer {
+  display: none !important;
   position: fixed;
   top: 110px;
   bottom: 80px;

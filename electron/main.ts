@@ -114,12 +114,14 @@ function buildAppMenu(): void {
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 960,
-    minHeight: 620,
+    width: 1380,
+    height: 880,
+    minWidth: 1000,
+    minHeight: 640,
     title: '思明 - 未命名',
-    backgroundColor: '#f8fafc',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 18 },
+    backgroundColor: '#f5f6f8',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

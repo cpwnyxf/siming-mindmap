@@ -763,64 +763,232 @@
     openModal('思明零外联安全审计', wrap)
   }
 
+  const ICONS = {
+    undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>',
+    redo: '<svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>',
+    sibling: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="6" rx="2"/><rect x="13" y="14" width="8" height="6" rx="2"/><path d="M7 10v7h6"/></svg>',
+    child: '<svg viewBox="0 0 24 24"><rect x="2" y="9" width="7" height="6" rx="2"/><rect x="15" y="4" width="7" height="5" rx="1.5"/><rect x="15" y="15" width="7" height="5" rx="1.5"/><path d="M9 12h3m0-5.5h3M12 6.5v11m0 0h3"/></svg>',
+    relation: '<svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7 16.5C11 10 13 14 17 7.5"/></svg>',
+    summary: '<svg viewBox="0 0 24 24"><path d="M5 5h4a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2H5"/><path d="M15 12h5"/></svg>',
+    frame: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" stroke-dasharray="3 2"/></svg>',
+    note: '<svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg>',
+    tag: '<svg viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>',
+    image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-4 4-2-2-7 7"/></svg>',
+    icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.5 2 3.5 2 3.5-2 3.5-2"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/></svg>',
+    formula: '<svg viewBox="0 0 24 24"><path d="M18 5H7l5 7-5 7h11"/></svg>',
+    link: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l2.8-2.8a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0L4.1 13.8a5 5 0 0 0 7.1 7.1L13 19.1"/></svg>',
+    present: '<svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    format: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>',
+    ai: '<svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24"><path d="M18 10h-1.3A7 7 0 1 0 9 20h9a4 4 0 0 0 0-10z"/></svg>'
+  }
+
+  let fileMenuOpen = false
+
+  function closeFileMenu() {
+    fileMenuOpen = false
+    const old = document.getElementById('sm-file-dropdown')
+    if (old) old.remove()
+  }
+
+  function toggleFileMenu() {
+    if (fileMenuOpen) {
+      closeFileMenu()
+      return
+    }
+    fileMenuOpen = true
+    const menu = document.createElement('div')
+    menu.id = 'sm-file-dropdown'
+    menu.className = 'sm-dropdown'
+
+    const items = [
+      { label: '新建导图', kbd: '⌘N', action: handleNew },
+      { label: '打开 .smm 文件...', kbd: '⌘O', action: handleOpen },
+      { label: '最近文件', kbd: '', action: openRecentModal },
+      { div: true },
+      { label: '保存', kbd: '⌘S', action: () => handleSave(false) },
+      { label: '另存为...', kbd: '⇧⌘S', action: () => handleSave(true) },
+      { label: '历史版本与恢复', kbd: '', action: openHistoryModal },
+      { div: true },
+      { label: '导入（XMind / Markdown）', kbd: '', action: () => window.$bus && window.$bus.$emit('showImport') },
+      { label: '导出（PNG / SVG / PDF / XMind）', kbd: '', action: () => window.$bus && window.$bus.$emit('showExport') },
+      { div: true },
+      {
+        label: '在访达中显示',
+        kbd: '',
+        action: () => {
+          if (state.filePath) api.revealInFinder(state.filePath)
+          else showToast('尚未保存到本地文件，请先按 ⌘S 保存')
+        }
+      },
+      { label: 'AI 与同步设置...', kbd: '⌘,', action: openSettingsModal }
+    ]
+
+    for (const it of items) {
+      if (it.div) {
+        const d = document.createElement('div')
+        d.className = 'sm-menu-div'
+        menu.appendChild(d)
+        continue
+      }
+      const btn = document.createElement('button')
+      btn.className = 'sm-menu-item'
+      btn.innerHTML = `<span>${it.label}</span><span class="sm-kbd">${it.kbd}</span>`
+      btn.onclick = () => {
+        closeFileMenu()
+        it.action()
+      }
+      menu.appendChild(btn)
+    }
+    document.body.appendChild(menu)
+  }
+
+  document.addEventListener('click', e => {
+    if (fileMenuOpen && !e.target.closest('#sm-file-dropdown') && !e.target.closest('.sm-file-pill')) {
+      closeFileMenu()
+    }
+  })
+
+  function emitBus(ev, ...args) {
+    if (window.$bus) window.$bus.$emit(ev, ...args)
+  }
+
+  function toggleSidebar(panel) {
+    if (!window.$store) return
+    const cur = window.$store.state.activeSidebar
+    window.$store.commit('setActiveSidebar', cur === panel ? '' : panel)
+    renderTopbar()
+  }
+
+  function toggleFormatInspector() {
+    if (!window.$store) return
+    const cur = window.$store.state.activeSidebar
+    const formatSet = new Set(['nodeStyle', 'baseStyle', 'theme', 'structure', 'setting'])
+    window.$store.commit('setActiveSidebar', formatSet.has(cur) ? '' : 'nodeStyle')
+    renderTopbar()
+  }
+
   function renderTopbar() {
     const bar = document.getElementById('siming-topbar')
     if (!bar) return
     bar.innerHTML = ''
 
+    const activeSidebar = window.$store ? window.$store.state.activeSidebar : ''
+    const isFormatOpen = new Set(['nodeStyle', 'baseStyle', 'theme', 'structure', 'setting']).has(activeSidebar)
+
+    // Left: File dropdown pill + Undo/Redo
     const left = document.createElement('div')
     left.className = 'sm-left'
 
-    const brand = document.createElement('div')
-    brand.className = 'sm-brand'
-    brand.innerHTML = `<span class="sm-brand-dot"></span><span>思明</span>`
+    const filePill = document.createElement('button')
+    filePill.className = 'sm-file-pill'
+    filePill.title = state.filePath || '点击打开文件菜单'
+    filePill.innerHTML = `<span class="sm-brand-dot"></span><span class="sm-doc-name"></span>${state.dirty ? '<span class="sm-dirty-dot">●</span>' : ''}<span class="sm-caret">▾</span>`
+    filePill.querySelector('.sm-doc-name').textContent = state.docName
+    filePill.onclick = toggleFileMenu
 
-    const docTitle = document.createElement('div')
-    docTitle.className = 'sm-doc-title'
-    docTitle.title = state.filePath || '尚未保存到本地文件'
-    docTitle.textContent = state.docName
-    if (state.dirty) {
-      const dot = document.createElement('span')
-      dot.className = 'sm-dirty-dot'
-      dot.textContent = '●'
-      docTitle.appendChild(dot)
+    const undoBtn = document.createElement('button')
+    undoBtn.className = 'sm-icon-btn'
+    undoBtn.title = '撤销 (⌘Z)'
+    undoBtn.innerHTML = ICONS.undo
+    undoBtn.onclick = () => emitBus('execCommand', 'BACK')
+
+    const redoBtn = document.createElement('button')
+    redoBtn.className = 'sm-icon-btn'
+    redoBtn.title = '重做 (⇧⌘Z)'
+    redoBtn.innerHTML = ICONS.redo
+    redoBtn.onclick = () => emitBus('execCommand', 'FORWARD')
+
+    left.append(filePill, undoBtn, redoBtn)
+
+    // Center: XMind-style Insert Toolbar
+    const center = document.createElement('div')
+    center.className = 'sm-center'
+
+    const addTool = (container, iconKey, label, title, onClick, isActive = false) => {
+      const b = document.createElement('button')
+      b.className = `sm-tool-btn ${isActive ? 'active' : ''}`
+      b.title = title
+      b.innerHTML = `${ICONS[iconKey]}<span class="sm-tool-label">${label}</span>`
+      b.onclick = onClick
+      container.appendChild(b)
     }
-    docTitle.onclick = () => {
-      if (state.filePath) api.revealInFinder(state.filePath)
-      else showToast('当前为新建未保存文件，按 Cmd+S 保存')
+
+    const addSep = container => {
+      const s = document.createElement('span')
+      s.className = 'sm-sep'
+      container.appendChild(s)
     }
 
-    left.append(brand, docTitle)
+    addTool(center, 'sibling', '主题', '插入同级主题 (Enter)', () => emitBus('execCommand', 'INSERT_NODE'))
+    addTool(center, 'child', '子主题', '插入子主题 (Tab)', () => emitBus('execCommand', 'INSERT_CHILD_NODE'))
+    addTool(center, 'relation', '关系', '插入关联线', () => emitBus('createAssociativeLine'))
+    addTool(center, 'summary', '概要', '添加概要', () => emitBus('execCommand', 'ADD_GENERALIZATION'))
+    addTool(center, 'frame', '外框', '添加外框', () => emitBus('execCommand', 'ADD_OUTER_FRAME'))
+    addSep(center)
+    addTool(center, 'note', '笔记', '节点备注', () => emitBus('showNodeNote'))
+    addTool(center, 'tag', '标签', '节点标签', () => emitBus('showNodeTag'))
+    addTool(center, 'image', '图片', '插入图片', () => emitBus('showNodeImage'))
+    addTool(center, 'icon', '图标', '节点图标', () => toggleSidebar('nodeIconSidebar'), activeSidebar === 'nodeIconSidebar')
+    addTool(center, 'formula', '公式', '插入数学公式', () => toggleSidebar('formulaSidebar'), activeSidebar === 'formulaSidebar')
+    addTool(center, 'link', '链接', '超链接', () => emitBus('showNodeLink'))
 
+    // Right: Present, Format Inspector, AI, Cloud Sync, Zero-Outbound Shield
     const right = document.createElement('div')
     right.className = 'sm-right'
 
-    const addBtn = (label, onClick, primary = false) => {
-      const b = document.createElement('button')
-      b.className = `sm-btn ${primary ? 'sm-btn-primary' : ''}`
-      b.textContent = label
-      b.onclick = onClick
-      right.appendChild(b)
-    }
-
-    addBtn('新建', handleNew)
-    addBtn('打开', handleOpen)
-    addBtn('保存', () => handleSave(false), true)
-    addBtn('另存为', () => handleSave(true))
-    addBtn('最近', openRecentModal)
-    addBtn('历史', openHistoryModal)
-    addBtn('AI', openAiModal)
-    addBtn('云盘同步', openWebDavModal)
-    addBtn('设置', openSettingsModal)
+    addTool(right, 'present', '演示', '演示模式', () => emitBus('enter_demonstrate'))
+    addTool(right, 'format', '格式', '打开/关闭右侧格式面板 (⌘\\)', toggleFormatInspector, isFormatOpen)
+    addSep(right)
+    addTool(right, 'ai', 'AI', 'AI 助手（默认关闭）', openAiModal)
+    addTool(right, 'cloud', '云盘', '云盘同步（iCloud / Google Drive）', openWebDavModal)
 
     const shield = document.createElement('button')
     shield.className = 'sm-pill'
-    shield.textContent = '纯离线 · 0 外联'
+    shield.textContent = '0 外联'
+    shield.title = '纯离线保护已开启，点击查看网络审计'
     shield.onclick = openSecurityAuditModal
     right.appendChild(shield)
 
-    bar.append(left, right)
+    bar.append(left, center, right)
   }
+
+  // XMind-style Mac keyboard shortcuts
+  window.addEventListener('keydown', e => {
+    const target = e.target
+    const isTyping =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    if (isTyping) return
+
+    const meta = e.metaKey || e.ctrlKey
+    if (meta && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      emitBus('show_search')
+    } else if (meta && e.key === '\\') {
+      e.preventDefault()
+      toggleFormatInspector()
+    } else if (meta && e.key === '0') {
+      e.preventDefault()
+      if (state.mindMap && state.mindMap.view) state.mindMap.view.fit()
+    } else if (meta && (e.key === '=' || e.key === '+')) {
+      e.preventDefault()
+      if (state.mindMap && state.mindMap.view) state.mindMap.view.enlarge()
+    } else if (meta && e.key === '-') {
+      e.preventDefault()
+      if (state.mindMap && state.mindMap.view) state.mindMap.view.narrow()
+    } else if (!meta && !e.altKey && e.code === 'Space') {
+      if (state.mindMap && state.mindMap.renderer) {
+        const active = state.mindMap.renderer.activeNodeList || []
+        if (active.length === 1 && state.mindMap.renderer.textEdit) {
+          e.preventDefault()
+          state.mindMap.renderer.textEdit.show({ node: active[0] })
+        }
+      }
+    }
+  })
 
   // Wire window.takeOverAppMethods for wanglin2/mind-map
   window.takeOverAppMethods = {
