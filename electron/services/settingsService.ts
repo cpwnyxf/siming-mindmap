@@ -4,10 +4,14 @@ import path from 'node:path'
 import { atomicWriteFile } from './fileService'
 import { getSecret, hasSecret, setSecret } from './keychainService'
 
+const CODEX_MODEL = 'gpt-6.2-sol'
+
 export interface AiSettings {
   enabled: boolean
+  provider: 'apiKey' | 'codex'
   baseUrl: string
   model: string
+  codexModel: string
   hasApiKey: boolean
 }
 
@@ -37,11 +41,7 @@ export interface AppSettings {
 }
 
 interface StoredSettings {
-  ai: {
-    enabled: boolean
-    baseUrl: string
-    model: string
-  }
+  ai: Pick<AiSettings, 'enabled' | 'provider' | 'baseUrl' | 'model'>
   cloudDrive: CloudDriveSettings
   webdav: {
     enabled: boolean
@@ -58,6 +58,7 @@ interface StoredSettings {
 const DEFAULT_STORED: StoredSettings = {
   ai: {
     enabled: false,
+    provider: 'apiKey',
     baseUrl: '',
     model: ''
   },
@@ -109,6 +110,8 @@ export function getSettings(): AppSettings {
   return {
     ai: {
       ...s.ai,
+      provider: s.ai.provider === 'codex' ? 'codex' : 'apiKey',
+      codexModel: CODEX_MODEL,
       hasApiKey: hasSecret('ai.apiKey')
     },
     cloudDrive: { ...s.cloudDrive },
@@ -136,6 +139,9 @@ export function updateSettings(patch: {
       setSecret('ai.apiKey', patch.ai.apiKey.trim())
     }
     if (typeof patch.ai.enabled === 'boolean') current.ai.enabled = patch.ai.enabled
+    if (patch.ai.provider === 'codex' || patch.ai.provider === 'apiKey') {
+      current.ai.provider = patch.ai.provider
+    }
     if (typeof patch.ai.baseUrl === 'string') current.ai.baseUrl = patch.ai.baseUrl.trim()
     if (typeof patch.ai.model === 'string') current.ai.model = patch.ai.model.trim()
   }

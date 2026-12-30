@@ -1,6 +1,6 @@
 {
   "name": "siming-mindmap",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "思明 — 本地优先、零外联、可审计的 Mac 思维导图桌面应用",
   "main": "dist-electron/main.js",
   "license": "MIT",

@@ -18,9 +18,7 @@
     mindMapConfig: {},
     localConfig: null,
     lang: 'zh',
-    settings: null,
-    autoSaveTimer: null,
-    lastHistoryAt: 0
+    settings: null
   }
 
   let tabSeq = 1
@@ -149,13 +147,13 @@
           onClick: async () => {
             closeModal()
             if (state.activeTabId !== tabId) switchToTab(tabId)
-            await handleSave(false)
-            if (!state.dirty) closeTab(tabId, true)
+            if (await handleSave(false) && !tab.dirty) closeTab(tabId, true)
           }
         }
       ])
       return
     }
+    clearTimeout(tab.autoSaveTimer)
     state.tabs.splice(idx, 1)
     if (state.activeTabId === tabId) {
       const next = state.tabs[Math.max(0, idx - 1)]
@@ -215,7 +213,7 @@
   }
 
   function updateTitleAndTopbar() {
-    const anyDirty = state.dirty || state.tabs.some(t => t.dirty)
+    const anyDirty = state.dirty || state.tabs.some(t => t.id !== state.activeTabId && t.dirty)
     const title = `思明 - ${state.docName}${state.dirty ? ' *' : ''}`
     api.setWindowDirty(anyDirty, title)
     const curTab = state.tabs.find(t => t.id === state.activeTabId)
@@ -236,6 +234,12 @@
   }
 
   function loadDocumentIntoEditor(doc) {
+    const tab = state.tabs.find(t => t.id === state.activeTabId)
+    if (tab) {
+      clearTimeout(tab.autoSaveTimer)
+      tab.documentToken = Symbol()
+      tab.revision = 0
+    }
     markProgrammaticLoad()
     state.filePath = doc.filePath || null
     state.docName = doc.name || '未命名'
@@ -292,12 +296,15 @@
     showToast(`已打开：${res.name}`)
   }
 
-  let lastSaveTriggerAt = 0
+  function markEdited() {
+    const tab = state.tabs.find(t => t.id === state.activeTabId)
+    if (tab) tab.revision = (tab.revision || 0) + 1
+    state.dirty = true
+  }
 
   async function handleSave(asNew = false) {
-    const now = Date.now()
-    if (now - lastSaveTriggerAt < 250) return
-    lastSaveTriggerAt = now
+    const tab = state.tabs.find(t => t.id === state.activeTabId)
+    if (!tab) return false
     // Flush any active node or associative-line text edit before reading data
     if (state.mindMap && state.mindMap.renderer && state.mindMap.renderer.textEdit) {
       if (state.mindMap.renderer.textEdit.isShowTextEdit()) {
@@ -307,66 +314,64 @@
     if (state.mindMap && state.mindMap.associativeLine && state.mindMap.associativeLine.showTextEdit) {
       state.mindMap.associativeLine.hideEditTextBox()
     }
-    const data = getCurrentFullData()
-    const res = asNew
-      ? await api.saveAsDocument({ data, defaultName: state.docName })
-      : await api.saveDocument({
-          filePath: state.filePath,
-          data,
-          defaultName: state.docName
-        })
-    if (res.canceled) return
-    if (!res.ok) {
-      showToast(res.error || '保存失败', 4000)
-      return
+    return saveTab(tab, asNew, false)
+  }
+
+  async function saveTab(tab, asNew, auto) {
+    const token = tab.documentToken
+    const live = () => state.tabs.includes(tab) && tab.documentToken === token
+    const current = () => state.activeTabId === tab.id
+    // Writes on a single file must finish in order, including Save As and autosave.
+    const waiting = Boolean(tab.saving)
+    while (tab.saving) await tab.saving
+    if (!live()) return false
+    const dirty = current() ? state.dirty : tab.dirty
+    if ((auto || waiting) && !asNew && !dirty) return true
+    const revision = tab.revision
+    const filePath = tab.filePath
+    const defaultName = tab.docName
+    const data = current() ? getCurrentFullData() : tab.mindMapData
+    const write = async () => {
+      try {
+        if (auto && !filePath) {
+          if (Date.now() - (tab.lastHistoryAt || 0) > 120000) {
+            await api.saveHistorySnapshot({ docKey: 'untitled:' + defaultName, data, reason: 'autosave' })
+            if (live()) tab.lastHistoryAt = Date.now()
+          }
+          return false
+        }
+        const res = asNew
+          ? await api.saveAsDocument({ data, defaultName })
+          : await api.saveDocument({ filePath, data, defaultName })
+        if (!live() || tab.filePath !== filePath || res.canceled) return false
+        if (!res.ok) throw new Error(res.error || '保存失败')
+        tab.filePath = res.filePath
+        tab.docName = res.name
+        tab.lastHistoryAt = Date.now()
+        if (tab.revision === revision) tab.dirty = false
+        if (current()) {
+          state.filePath = tab.filePath
+          state.docName = tab.docName
+          state.dirty = tab.dirty
+        }
+        updateTitleAndTopbar()
+        if (!auto) showToast(tab.dirty ? '已保存上一版，仍有新修改' : '已保存：' + res.name + '.smm')
+        return !tab.dirty
+      } catch (error) {
+        if (live()) showToast(error.message || '保存失败', 4000)
+        return false
+      }
     }
-    state.filePath = res.filePath
-    state.docName = res.name
-    state.dirty = false
-    state.lastHistoryAt = Date.now()
-    updateTitleAndTopbar()
-    showToast(`已保存：${res.name}.smm`)
+    tab.saving = write()
+    try { return await tab.saving } finally { tab.saving = null }
   }
 
   function scheduleAutoSave() {
     const tab = state.tabs.find(t => t.id === state.activeTabId)
     if (!tab) return
-    if (tab.autoSaveTimer) clearTimeout(tab.autoSaveTimer)
-    const targetTabId = tab.id
+    clearTimeout(tab.autoSaveTimer)
     const sec = (state.settings && state.settings.autoSaveIntervalSec) || 30
-    tab.autoSaveTimer = setTimeout(async () => {
-      const liveTab = state.tabs.find(t => t.id === targetTabId)
-      if (!liveTab) return
-      const isCurrent = state.activeTabId === targetTabId
-      const isDirty = isCurrent ? state.dirty : liveTab.dirty
-      if (!isDirty) return
-      const data = isCurrent ? getCurrentFullData() : liveTab.mindMapData
-      const fPath = isCurrent ? state.filePath : liveTab.filePath
-      const dName = isCurrent ? state.docName : liveTab.docName
-      if (fPath) {
-        const res = await api.saveDocument({
-          filePath: fPath,
-          data,
-          defaultName: dName
-        })
-        if (res.ok) {
-          liveTab.dirty = false
-          if (isCurrent) {
-            state.dirty = false
-            updateTitleAndTopbar()
-          } else {
-            renderTabbar()
-          }
-        }
-      } else if (Date.now() - state.lastHistoryAt > 120000) {
-        await api.saveHistorySnapshot({
-          docKey: `untitled:${dName}`,
-          data,
-          reason: 'autosave'
-        })
-        state.lastHistoryAt = Date.now()
-      }
-    }, sec * 1000)
+    tab.autoSaveTimer = setTimeout(() => saveTab(tab, false, true), sec * 1000)
   }
 
   function closeModal() {
@@ -504,7 +509,7 @@
             state.mindMap.setFullData(snapData)
           }
           state.mindMapData = snapData
-          state.dirty = true
+          markEdited()
           updateTitleAndTopbar()
           closeModal()
           showToast('已恢复历史快照（恢复前当前版本已自动备份）')
@@ -594,7 +599,7 @@
     statusLine.innerHTML = `<span class="sm-badge ${aiCfg.enabled ? 'sm-badge-on' : ''}">${aiCfg.enabled ? 'AI 已启用' : 'AI 默认关闭'}</span>`
     const cfgBtn = document.createElement('button')
     cfgBtn.className = 'sm-btn'
-    cfgBtn.textContent = '配置 AI 服务与钥匙串'
+    cfgBtn.textContent = '配置 AI 服务'
     cfgBtn.onclick = () => openSettingsModal('ai')
     statusLine.appendChild(cfgBtn)
     wrap.appendChild(statusLine)
@@ -634,9 +639,12 @@
     function refreshOutgoing() {
       const act = actionSel.value
       const ctx = act === 'generate' ? '' : selected ? selected.subtreeText : '（当前未选中节点）'
+      const target = aiCfg.provider === 'codex'
+        ? `ChatGPT OAuth（模型：${aiCfg.codexModel}）`
+        : `${aiCfg.baseUrl || '未配置'}（模型：${aiCfg.model || '未配置'}）`
       outgoingPre.textContent = ctx
-        ? `目标接口：${aiCfg.baseUrl || '未配置'}（模型：${aiCfg.model || '未配置'}）\n指令：${promptInput.value || '（请填写）'}\n选中分支：\n${ctx}`
-        : `目标接口：${aiCfg.baseUrl || '未配置'}（模型：${aiCfg.model || '未配置'}）\n指令：${promptInput.value || '（请填写）'}`
+        ? `目标服务：${target}\n指令：${promptInput.value || '（请填写）'}\n选中分支：\n${ctx}`
+        : `目标服务：${target}\n指令：${promptInput.value || '（请填写）'}`
     }
     actionSel.onchange = refreshOutgoing
     promptInput.oninput = refreshOutgoing
@@ -694,7 +702,7 @@
               }
             }
             await createNewTab(newDoc)
-            state.dirty = true
+            markEdited()
             updateTitleAndTopbar()
             closeModal()
             showToast('已在新标签页生成 AI 导图（原导图未受影响）')
@@ -717,7 +725,7 @@
               state.mindMap.execCommand('INSERT_MULTI_CHILD_NODE', [selected.node], nextNode.children)
             }
           }
-          state.dirty = true
+          markEdited()
           updateTitleAndTopbar()
           closeModal()
           showToast('已应用 AI 结果（可按 ⌘Z 撤销，并在历史版本留存备份）')
@@ -877,20 +885,33 @@
 
     wrap.innerHTML = `
       <div class="sm-field">
-        <label><input type="checkbox" id="sm-set-ai-en" ${s.ai.enabled ? 'checked' : ''}/> 启用 AI 助手（凭据仅存 macOS 钥匙串）</label>
+        <label><input type="checkbox" id="sm-set-ai-en" ${s.ai.enabled ? 'checked' : ''}/> 启用 AI 助手</label>
       </div>
       <div class="sm-field">
-        <label>OpenAI 兼容接口地址（Base URL）</label>
-        <input class="sm-input" id="sm-set-ai-url" placeholder="https://api.openai.com/v1" />
+        <label for="sm-set-ai-provider">连接方式</label>
+        <select class="sm-select" id="sm-set-ai-provider">
+          <option value="codex">ChatGPT OAuth（使用本机 Codex 登录）</option>
+          <option value="apiKey">OpenAI 兼容接口（API Key）</option>
+        </select>
       </div>
-      <div class="sm-row">
-        <div class="sm-field" style="flex:1">
-          <label>模型名称</label>
-          <input class="sm-input" id="sm-set-ai-model" placeholder="gpt-4o-mini / deepseek-chat" />
+      <div class="sm-field" id="sm-set-ai-codex-fields">
+        <label for="sm-set-ai-codex-model">模型名称</label>
+        <input class="sm-input" id="sm-set-ai-codex-model" readonly />
+      </div>
+      <div id="sm-set-ai-key-fields">
+        <div class="sm-field">
+          <label>OpenAI 兼容接口地址（Base URL）</label>
+          <input class="sm-input" id="sm-set-ai-url" placeholder="https://api.openai.com/v1" />
         </div>
-        <div class="sm-field" style="flex:1">
-          <label>API Key（${s.ai.hasApiKey ? '已安全存入钥匙串，留空保持不变' : '未配置'}）</label>
-          <input class="sm-input" type="password" id="sm-set-ai-key" placeholder="sk-..." />
+        <div class="sm-row">
+          <div class="sm-field" style="flex:1">
+            <label>模型名称</label>
+            <input class="sm-input" id="sm-set-ai-model" placeholder="gpt-4o-mini / deepseek-chat" />
+          </div>
+          <div class="sm-field" style="flex:1">
+            <label>API Key（${s.ai.hasApiKey ? '已安全存入钥匙串，留空保持不变' : '未配置'}）</label>
+            <input class="sm-input" type="password" id="sm-set-ai-key" placeholder="sk-..." />
+          </div>
         </div>
       </div>
       <hr style="border:none;border-top:1px solid #e5e7eb;width:100%" />
@@ -924,6 +945,16 @@
       </div>
     `
 
+    const aiProvider = wrap.querySelector('#sm-set-ai-provider')
+    aiProvider.value = s.ai.provider
+    const showProviderFields = () => {
+      const codex = aiProvider.value === 'codex'
+      wrap.querySelector('#sm-set-ai-codex-fields').style.display = codex ? '' : 'none'
+      wrap.querySelector('#sm-set-ai-key-fields').style.display = codex ? 'none' : 'contents'
+    }
+    aiProvider.onchange = showProviderFields
+    showProviderFields()
+    wrap.querySelector('#sm-set-ai-codex-model').value = s.ai.codexModel
     wrap.querySelector('#sm-set-ai-url').value = s.ai.baseUrl || ''
     wrap.querySelector('#sm-set-ai-model').value = s.ai.model || ''
     wrap.querySelector('#sm-set-wd-url').value = s.webdav.url || ''
@@ -944,8 +975,7 @@
           const patch = {
             ai: {
               enabled: wrap.querySelector('#sm-set-ai-en').checked,
-              baseUrl: wrap.querySelector('#sm-set-ai-url').value.trim(),
-              model: wrap.querySelector('#sm-set-ai-model').value.trim()
+              provider: aiProvider.value
             },
             webdav: {
               enabled: wrap.querySelector('#sm-set-wd-en').checked,
@@ -955,15 +985,19 @@
               remoteDir: wrap.querySelector('#sm-set-wd-remote').value.trim()
             }
           }
-          const newKey = wrap.querySelector('#sm-set-ai-key').value
-          if (newKey) patch.ai.apiKey = newKey
+          if (aiProvider.value === 'apiKey') {
+            patch.ai.baseUrl = wrap.querySelector('#sm-set-ai-url').value.trim()
+            patch.ai.model = wrap.querySelector('#sm-set-ai-model').value.trim()
+            const newKey = wrap.querySelector('#sm-set-ai-key').value
+            if (newKey) patch.ai.apiKey = newKey
+          }
           const newPass = wrap.querySelector('#sm-set-wd-pass').value
           if (newPass) patch.webdav.password = newPass
 
           state.settings = await api.updateSettings(patch)
           closeModal()
           renderTopbar()
-          showToast('设置已保存（凭据已存入 macOS 钥匙串）')
+          showToast('设置已保存')
         }
       }
     ])
@@ -1176,7 +1210,7 @@
     addTool(right, 'frame', '专注', 'XMind 专注模式 (Esc 退出)', () => setZenMode(!state.zenMode), state.zenMode)
     addTool(right, 'format', '格式', '打开/关闭右侧格式面板 (⌘\\)', toggleFormatInspector, isFormatOpen)
     addSep(right)
-    addTool(right, 'ai', 'AI', 'AI 助手（默认关闭）', openAiModal)
+    addTool(right, 'ai', 'AI', 'AI 助手', openAiModal)
     addTool(right, 'cloud', '云盘', '云盘同步（iCloud / Google Drive）', openWebDavModal)
 
     const shield = document.createElement('button')
@@ -1273,10 +1307,10 @@
     getMindMapData: () => state.mindMapData,
     saveMindMapData: data => {
       state.mindMapData = mergeWithExtras(data)
-      if (Date.now() < suppressDirtyUntil) {
+      if (Date.now() < suppressDirtyUntil && !state.tabs.find(t => t.id === state.activeTabId)?.saving) {
         return
       }
-      state.dirty = true
+      markEdited()
       updateTitleAndTopbar()
       scheduleAutoSave()
     },

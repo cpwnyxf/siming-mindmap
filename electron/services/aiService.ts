@@ -1,3 +1,6 @@
+import { app } from 'electron'
+import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { getAiApiKey, getSettings } from './settingsService'
 import { recordAuthorizedMainCall } from './securityGuard'
 
@@ -76,6 +79,47 @@ function normalizeTree(node: Record<string, unknown>): AiNodeDraft {
   return children.length > 0 ? { text, children } : { text }
 }
 
+function runCodex(prompt: string, model: string): Promise<string> {
+  const home = app.getPath('home')
+  const temp = app.getPath('temp')
+  const codex = path.join(home, '.local', 'bin', 'codex')
+  const args = [
+    '--ask-for-approval', 'never',
+    'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral',
+    '--skip-git-repo-check', '--sandbox', 'read-only', '--model', model,
+    '-c', 'forced_login_method="chatgpt"',
+    '-c', 'web_search="disabled"',
+    '-c', 'project_doc_max_bytes=0',
+    '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
+    '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'multi_agent',
+    '--disable', 'image_generation', '--disable', 'view_image',
+    '--color', 'never', '-'
+  ]
+
+  return new Promise((resolve, reject) => {
+    const child = execFile(codex, args, {
+      cwd: temp,
+      env: { HOME: home, TMPDIR: temp, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      timeout: 90000,
+      maxBuffer: 4 * 1024 * 1024
+    }, (error, stdout, stderr) => {
+      if (!error) {
+        resolve(stdout.trim())
+      } else if (error.code === 'ENOENT' || error.code === 'EACCES') {
+        reject(new Error('找不到可运行的 Codex CLI，请检查 ~/.local/bin/codex。'))
+      } else if (error.killed) {
+        reject(new Error('ChatGPT 请求超时，请重试。'))
+      } else if (/not logged in|not authenticated|unauthorized|\b401\b|codex login|access token.*expired/i.test(stderr)) {
+        reject(new Error('ChatGPT 登录不可用，请运行 codex login 重新登录后重试。'))
+      } else {
+        reject(new Error('Codex 未能完成 ChatGPT 请求，请稍后重试。'))
+      }
+    })
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(prompt)
+  })
+}
+
 export async function runAiPreview(input: AiRequestInput): Promise<AiPreviewResult> {
   const settings = getSettings().ai
   const submittedSummary = input.contextText
@@ -88,6 +132,21 @@ export async function runAiPreview(input: AiRequestInput): Promise<AiPreviewResu
       action: input.action,
       submittedSummary,
       error: 'AI 功能当前已关闭，请先在「AI 设置」中启用并配置服务。'
+    }
+  }
+  if (settings.provider === 'codex') {
+    recordAuthorizedMainCall('ai', 'https://chatgpt.com')
+    const result = { action: input.action, submittedSummary }
+    try {
+      const rawText = await runCodex(
+        `${buildSystemPrompt(input.action)}\n\n以下是用户的指令与上下文：\n${submittedSummary}`,
+        settings.codexModel
+      )
+      const tree = extractJsonObject(rawText)
+      if (tree) return { ...result, ok: true, tree, rawText }
+      return { ...result, ok: false, rawText, error: '模型返回的内容无法转换为导图，请重试。' }
+    } catch (err) {
+      return { ...result, ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
   if (!settings.baseUrl || !settings.model) {

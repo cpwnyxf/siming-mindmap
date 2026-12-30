@@ -116,7 +116,7 @@ function buildAppMenu(): void {
     {
       label: '工具',
       submenu: [
-        { label: 'AI 助手（默认关闭）', click: () => sendMenuCommand('openAi') },
+        { label: 'AI 助手', click: () => sendMenuCommand('openAi') },
         { label: 'WebDAV 同步（默认关闭）', click: () => sendMenuCommand('openWebDav') },
         { type: 'separator' },
         { role: 'toggleDevTools', label: '开发者工具' }
